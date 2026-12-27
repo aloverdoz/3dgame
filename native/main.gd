@@ -1163,22 +1163,6 @@ func lamp(node,p,c,energy,r):
  bulb.omni_range=r
  bulb.light_color=Color(c)
  bulb.light_energy=energy
-func inventory_ui():
- var rows=me.get("items",[])
- var cap=[12,18,26,36][int(me.pack)]
- bag_page=clampi(bag_page,0,maxi(0,ceili(rows.size()/12.0)-1))
- rect(350,96,740,578,ink)
- label(387,145,"РЮКЗАК    "+str(int(me.slots))+" / "+str(cap),25,A)
- label(388,179,"ЛКМ  Выбросить 1     ПКМ  Всю стопку     Колесо  Страницы",16,W)
- for j in 12:
-  var n=j+bag_page*12
-  if n>=rows.size():break
-  var y=197+j*33
-  rect(381,y,671,31,"273947" if j%2==0 else "1e2f3b")
-  label(395,y+22,rows[n].name,16)
-  label(965,y+22,"× "+str(int(rows[n].n)),16,A)
- if rows.is_empty():label(390,251,"Рюкзак пуст",19)
- label(390,636,"I  Закрыть      Q  Подобрать рядом       Страница "+str(bag_page+1),17,teams[0])
 func render_loot():
  var stamp=JSON.stringify(state.get("loot",[]))
  if stamp==loot_stamp:return
@@ -1331,17 +1315,7 @@ func display():
   return
  if me.is_empty():return
  if mode==1:
-  rect(42,40,325,72,ink)
-  rect(42,40,5,72,teams[0])
-  label(64,68,"МАЛАХИТ    /    БАЗА  01",18)
-  label(64,94,"БЕЗОПАСНАЯ ЗОНА",14,teams[0])
-  rect(1183,40,205,51,ink)
-  label(1210,73,"КРЕДИТЫ    "+str(int(me.cash)),17,A)
-  rect(42,705,607,66,ink)
-  keycap(60,722,"E","Снабжение")
-  keycap(226,722,"F","Костюм-крыло")
-  keycap(441,722,"H","Вертолёт")
-  if shop_open:shop_ui()
+  base_ui()
  elif mode==2:
   rect(44,40,283,68,ink)
   label(63,68,"ПОДЛЁТ   /   ОСТРОВ  07",16,A)
@@ -1383,7 +1357,7 @@ func display():
  if mode==3 and !review and me.state=="land":
   var pose={"stand":"СТОЯ","crouch":"СИДЯ","prone":"ЛЁЖА","slide":"ПОДКАТ"}
   rect(38,657,367,35,ink)
-  label(51,681,pose.get(me.stance,"")+"   •   C  Присед   Ctrl  Лечь   I  Рюкзак",15,A)
+  label(51,681,pose.get(me.stance,"")+"   •   C  Присед   Ctrl  Лечь  Tab  Рюкзак",15,A)
   if me.hand!="gun":
    rect(1012,699,391,79,ink)
    label(1028,728,("БИНТ" if me.hand=="bandage" else "МЕДСУМКА")+" ×"+str(int(me[me.hand])),19,teams[0])
@@ -1396,7 +1370,9 @@ func display():
   if me.hold>0:
    rect(586,510,268,8,D)
    rect(586,510,268*me.hold/me.need,8,teams[0])
-  if bag_open:inventory_ui()
+ if bag_open or shop_open:
+  shop_ui()
+  return
  if message!="":label(515,660,message,18,A)
 var server_pid=-1
 var local_port=8796
@@ -1409,40 +1385,224 @@ var profile={}
 var smoke=OS.get_cmdline_user_args().has("--smoke")
 var check_step=0
 var last_fx=0.0
-var shoprows=[]
-func shop_ui():
- rect(367,47,704,650,ink)
- label(399,91,"СНАБЖЕНИЕ    /    "+str(int(me.cash))+" ₽",24,A)
- label(398,123,"[1]  Оружие     [2]  Боезапас     [3]  Обвесы     [4]  Снаряжение",16,W)
- shoprows=[]
- if menu_tab==0:
-  for i in data.models.size():
-   var m=data.models[i]
-   shoprows.append(["weapon",i,m[0]+"     "+m[1]+"    Ур. "+str(int(m[8])),m[2]])
- elif menu_tab==1:
-  shoprows=[["mag",0,"Магазин   /   "+str(int(data.models[int(me.gun)][5]))+" мест",35],["ammo",0,"Обычные ×30",40],["ammo",1,"Бронебойные ×30",90],["ammo",2,"Экспансивные ×30",65]]
- elif menu_tab==2:
-  shoprows=[["grip",0,"Рукоятка",150],["silencer",0,"Глушитель",150],["optic",0,"Коллиматор",150],["pack",1,"Рюкзак 18   /   Ур. 1",200],["pack",2,"Рюкзак 26   /   Ур. 3",480],["pack",3,"Рюкзак 36   /   Ур. 6",850]]
+var base_target=Vector3.ZERO
+var icons={}
+var buttons=[]
+var cursor=Vector2(-1,-1)
+var hint=""
+const white="f7f6ec"
+const muted="a9b9c9"
+const ui_panel="121e29f5"
+const mint="67efb3"
+func picture(id,x,y,w,h):
+ if !icons.has(id):
+  if !data.icons.has(id):return
+  var img=Image.new()
+  if img.load_svg_from_string(data.icons[id])!=OK:return
+  icons[id]=ImageTexture.create_from_image(img)
+ var scale_icon=minf(w/160.,h/60.)
+ hud.draw_texture_rect(icons[id],Rect2(x+w*.5-80*scale_icon,y+h*.5-30*scale_icon,160*scale_icon,60*scale_icon),false)
+func hit(x,y,w,h,act="",idx=0):
+ var area=Rect2(x,y,w,h)
+ if act!="":buttons.append([area,act,idx])
+ return area.has_point(cursor)
+func outline(x,y,w,h,color):
+ hud.draw_rect(Rect2(x,y,w,h),Color(color),false,2)
+func ready_to_go():
+ if !me.owned:return "Выбери оружие"
+ if me.mags.is_empty():return "Купи магазин"
+ if !me.clip and !me.rounds.values().any(func(n):return n>0):return "Купи патроны"
+ return ""
+func base_ui():
+ if shop_open or bag_open:return
+ rect(36,32,280,76,ink)
+ rect(36,32,4,76,mint)
+ label(57,62,"БАЗА   /   МАЛАХИТ",19,white)
+ label(57,89,"БЕЗОПАСНАЯ ЗОНА",14,mint)
+ rect(1180,32,224,76,ink)
+ label(1198,63,str(int(me.cash))+" ₽",23,A)
+ label(1198,89,"TAB    Рюкзак    %d / %d"%[me.slots,capacity()],15,white)
+ var pos=home.to_global(Vector3(-5.68,2.4,-6.34))
+ var anchor=cam.unproject_position(pos)
+ if cam.is_position_behind(pos):anchor.x=0 if cam.to_local(pos).x<0 else 1440
+ var x=clampf(anchor.x,154,1286)
+ var y=clampf(anchor.y,153,590)
+ var arrow="‹  " if anchor.x<154 else "›  " if anchor.x>1286 else ""
+ if me.vendor:
+  rect(572,501,296,58,ink)
+  keycap(586,514,"E","Открыть магазин")
  else:
-  for i in 15:
-   if i==10:continue
-   if i==5:
-    shoprows.append(["buy",5,"Бинт +25",25])
-    continue
-   shoprows.append(["buy",i,data.shop[i][0],data.shop[i][2]])
- for i in shoprows.size():
-  var row=shoprows[i]
-  var y=141+i*27
-  if i%2==0:rect(395,y,643,26,"263743")
-  label(408,y+19,row[2],16)
-  label(935,y+19,str(int(row[3]))+" ₽",15,A)
- label(403,604,"Слоты  %d / %d     Магазины  %d     Патроны  %d"%[me.get("slots",0),[12,18,26,36][int(me.pack)],me.mags.size(),me.rounds.values().reduce(func(a,b):return a+b,0)],17,teams[0])
- label(403,636,"ЛКМ  Купить     •     E  Закрыть     •     Нужны оружие, магазин и патроны",15)
+  rect(x-122,y-32,244,42,ink)
+  label(x-105,y-5,arrow+"ТОРГОВЕЦ    •    %d м"%ceili(me.vendorDistance),17,A)
+  hud.draw_colored_polygon(PackedVector2Array([Vector2(x-8,y+13),Vector2(x+8,y+13),Vector2(x,y+21)]),Color(A))
+ rect(718,403,4,4,white)
+ rect(36,686,494,88,ink)
+ label(55,718,"WASD   Движение       SHIFT   Бег       TAB   Снаряжение",15,white)
+ label(55,751,"Подойди к стойке снабжения" if !me.vendor else "Нажми E для покупки снаряжения",18,A)
+ rect(945,686,459,88,ink)
+ var missing=ready_to_go()
+ label(965,718,"ГОТОВ К ВЫЛЕТУ" if missing=="" else "ДЛЯ ВЫЛЕТА    /    "+missing,17,mint if missing=="" else A)
+ label(965,751,"F    Костюм-крыло          H    Вертолёт",17,white if missing=="" else muted)
+func capacity():
+ return [12,18,26,36][int(me.pack)]
+func rows_with_icons():
+ var rows=[]
+ for j in me.get("items",[]).size():
+  var item=me.items[j]
+  var id=item.get("key","mag")
+  var count=int(item.n)
+  var size=1
+  if item.has("loose"):
+   id="ammo"+id.right(1)
+   size=30
+  if id in ["wood","stone","iron"]:size=5
+  while count>0:
+   rows.append([id,item.name,j,mini(count,size)])
+   count-=size
+   for extra in {"med":1,"bomb":1,"kit":2}.get(id,0):rows.append([id,item.name,j,0,extra+2,3 if id=="kit" else 2])
+ return rows
+func equipment():
+ rect(910,110,488,610,ui_panel)
+ label(934,148,"ЭКИПИРОВКА",18,white)
+ if me.get("heli",false) or me.get("fast",false):
+  picture("fast" if me.get("fast",false) else "heli",1160,111,105,47)
+  label(1261,147,"Груз ×"+str(int(me.cargo)),14,mint)
+ var m=data.models[int(me.gun)]
+ rect(932,164,443,86,"243443")
+ picture("gun"+str(int(me.gun)) if me.owned else "",939,169,196,74)
+ label(1143,199,m[0] if me.owned else "Нет оружия",21,white)
+ label(1143,226,m[1] if me.owned else "Основной слот",15,muted)
+ var gear=["armor","camo","grip","silencer","optic","pack"]
+ for i in 6:
+  var k=gear[i]
+  var on=me.get(k,false) or me.mods.has(k) or k=="pack"
+  var x=933+i*75
+  rect(x,260,67,53,"2e4751" if on else "1b2b38")
+  if on:picture(k,x-22,262,111,46)
+  else:label(x+26,293,"+",19,M)
+  if hit(x,260,67,53):hint=["Броня","Маскхалат","Рукоятка","Глушитель","Прицел","Рюкзак"][i]+("  •  Надето" if on else "  •  Пусто")
+ label(934,347,"РЮКЗАК",18,white)
+ label(1261,347,"%02d  /  %02d"%[me.slots,capacity()],19,mint)
+ rect(933,359,442,4,M)
+ rect(933,359,442.*me.slots/capacity(),4,mint)
+ var rows=rows_with_icons()
+ for i in capacity():
+  var x=933+i%6*75
+  var y=378+i/6*54
+  var full=i<rows.size()
+  var h=hit(x,y,68,48,"drop" if full and bag_open and mode==3 else "",rows[i][2] if full else 0)
+  rect(x,y,68,48,"344b5a" if full else "1d2c39")
+  if full:
+   var row=rows[i]
+   if row[3]>0:
+    picture(row[0],x-16 if row[0]!="silencer" else x,y+2,100,41)
+    if row[3]>1:
+     rect(x+37,y+28,31,20,ink)
+     label(x+40,y+43,str(row[3]),13,white)
+   else:label(x+19,y+30,"%d/%d"%[row[4],row[5]],15,mint)
+   rect(x,y+46,68,2,mint)
+   if h:
+    outline(x,y,68,48,A)
+    hint=row[1]+"   •   "+str(int(me.items[row[2]].n))+" шт."
+  else:label(x+6,y+17,str(i+1),11,"607485")
+func catalog():
+ var rows=[]
+ if menu_tab==0:
+  for i in [0,3,4,12,13,2,5,11,14,1,6,7,9,15,8,10]:
+   var m=data.models[i]
+   rows.append(["weapon",i,m[0],m[2],"gun"+str(i),m[1]+"    •    Урон "+str(int(m[3]))+"    •    Магазин "+str(int(m[5])),m[8]])
+ elif menu_tab==1:
+  var gun_model=data.models[int(me.gun)]
+  rows.append(["mag",0,"Магазин",35,"mag",gun_model[0]+"   •   "+str(int(gun_model[5]))+" мест   •   1 слот",0])
+  for i in 3:rows.append(["ammo",i,["Обычные","Бронебойные","Экспансивные"][i]+" ×30",[40,90,65][i],"ammo"+str(i),gun_model[1]+"    •    30 патронов    •    1 слот",0])
+  for i in 3:rows.append([["grip","silencer","optic"][i],0,["Рукоятка","Глушитель","Коллиматор"][i],150,["grip","silencer","optic"][i],"На оружие",0])
+ elif menu_tab==2:
+  for i in [5,6,7,8,9,11]:
+   var it=data.shop[i] if i!=5 else ["Бинт +25","bandage",25]
+   rows.append(["buy",i,it[0],it[2],it[1],{5:"Лечение • 1 слот",6:"Лечение и реанимация • 2 слота",7:"Граната • 1 слот",8:"Взрывчатка • 2 слота",9:"Слот брони",11:"Слот маскировки"}[i],0])
+  for i in range(1,4):rows.append(["pack",i,"Рюкзак "+str([12,18,26,36][i]),[0,200,480,850][i],"pack","Увеличивает вместимость",[0,1,3,6][i]])
+ else:
+  for i in [0,1,2,3,4,12,13,14]:
+   var it=data.shop[i]
+   rows.append(["buy",i,it[0],it[2],it[1],"Транспорт" if i>=12 else "Строительство    •    "+("3 слота" if i==1 else "1 слот"),0])
+ return rows
+func shop_ui():
+ buttons.clear()
+ hint=""
+ rect(0,0,1440,810,"07131edc")
+ label(44,68,"СНАБЖЕНИЕ" if shop_open else "ИНВЕНТАРЬ",36,white)
+ label(932,66,"БАЛАНС",15,muted)
+ label(1028,69,str(int(me.cash))+" ₽",26,A)
+ rect(1260,34,136,50,A if hit(1260,34,136,50,"close") else M)
+ label(1274,66,"Закрыть   ×",17,white)
+ equipment()
+ if shop_open:
+  for i in 4:
+   var x=44+i*214
+   var h=hit(x,110,207,48,"tab",i)
+   rect(x,110,207,48,A if i==menu_tab else M if h else ui_panel)
+   label(x+14,141,str(i+1)+"    "+["Оружие","Патроны и обвесы","Снаряжение","Техника и стройка"][i],16,D if i==menu_tab else white)
+  var level=floori(me.xp.reduce(func(a,b):return a+b,0)/300.)
+  var rows=catalog()
+  for i in rows.size():
+   var r=rows[i]
+   var x=44+i%4*214
+   var y=170+i/4*117
+   var lock_text=""
+   if r[6]>level:lock_text="Ур. "+str(int(r[6]))
+   elif r[0]=="weapon" and me.owned:lock_text="Выбрано" if int(me.gun)==r[1] else "Слот занят"
+   elif menu_tab==1 and !me.owned:lock_text="Нет оружия"
+   elif me.mods.has(r[0]) or (r[0]=="pack" and me.pack>=r[1]) or (r[4] in ["armor","camo","hammer","kit","fast","heli"] and me.get(r[4],false)):lock_text="Куплено"
+   elif r[0]=="grip" and int(me.gun) in [12,13]:lock_text="Несовместимо"
+   elif me.cash<r[3]:lock_text="Мало денег"
+   var h=hit(x,y,207,110,r[0] if lock_text=="" else "",r[1])
+   rect(x,y,207,110,"354b57" if h else "213342f9" if lock_text=="" else ui_panel)
+   picture(r[4],x+9,y+22,189,63)
+   if lock_text!="":rect(x,y,207,110,"08131e66")
+   label(x+12,y+23,r[2],16,white if lock_text=="" else muted)
+   label(x+12,y+99,str(int(r[3]))+" ₽",16,A if lock_text=="" else muted)
+   label(x+207-12-ThemeDB.fallback_font.get_string_size(lock_text,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x,y+99,lock_text,13,muted)
+   if h:
+    outline(x,y,207,110,A)
+    hint=r[2]+"    /    "+r[5]
+  var missing=ready_to_go()
+  var starter=!me.owned
+  var h=hit(44,647,849,73,"starter" if starter else "tab" if missing!="" else "close",1)
+  rect(44,647,849,73,"ffda83" if h else A)
+  label(62,678,"БЫСТРЫЙ СТАРТ    /    475 ₽" if starter else "К БОЕПРИПАСАМ   →" if missing!="" else "ГОТОВО    /    ЗАКРЫТЬ МАГАЗИН",20,D)
+  label(62,704,"АК-74   +   магазин   +   30 обычных патронов" if starter else "F   Вылет в костюме-крыле после закрытия" if missing=="" else missing,16,D)
+  if starter:picture("gun0",660,650,210,65)
+ else:
+  rect(44,110,849,610,ui_panel)
+  label(68,150,"СОДЕРЖИМОЕ РЮКЗАКА",21,white)
+  label(638,149,"СТР.  "+str(bag_page+1)+"   /   КОЛЕСО",15,muted)
+  var items=me.get("items",[])
+  bag_page=clampi(bag_page,0,maxi(0,ceili(items.size()/8.)-1))
+  for j in 8:
+   var i=bag_page*8+j
+   if i>=items.size():break
+   var it=items[i]
+   var id=it.get("key","mag")
+   if it.has("loose"):id="ammo"+id.right(1)
+   var y=172+j*58
+   var h=hit(64,y,808,53,"drop" if mode==3 else "",i)
+   rect(64,y,808,53,M if h else "223442")
+   picture(id,73,y+1,136,51)
+   label(220,y+34,it.name,18,white)
+   label(773,y+34,"× "+str(int(it.n)),18,mint)
+   if h and mode==3:hint="ЛКМ   Выбросить 1      ПКМ   Выбросить всю стопку"
+  if items.is_empty():label(68,225,"Здесь появятся предметы после покупки у торговца.",19,muted)
+  label(68,680,"ЛКМ    Выбросить 1       ПКМ    Всю стопку       Q    Подобрать" if mode==3 else "Выбрасывать вещи можно после высадки на остров.",17,A)
+ rect(44,735,1352,49,ink)
+ label(61,767,hint if hint!="" else ("ЛКМ    Купить       1–4    Разделы       TAB    Инвентарь       ESC    Закрыть" if shop_open else "TAB    Закрыть      5    Взять бинт или медсумку      1    Оружие"),16,white)
+ if message!="":label(904,767,message,14,A)
 func launch():
+ socket.inbound_buffer_size=8388608
+ socket.max_queued_packets=1024
  if started:return
  prepare(map_id)
  started=true
- local_port=randi_range(16880,29880)
+ local_port=16880+OS.get_process_id()%13000
  var path=ProjectSettings.globalize_path("res://")
  var runtime="node"
  if smoke and OS.get_environment("CF_TEST_DIR")!="":path=OS.get_environment("CF_TEST_DIR")
@@ -1478,36 +1638,57 @@ func _input(e):
    hud.queue_redraw()
    return
   if k==KEY_ESCAPE:
+   suppress_fire=true
+   Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if bag_open or shop_open else Input.MOUSE_MODE_VISIBLE
    bag_open=false
    shop_open=false
-   Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
    return
+  if k==KEY_TAB and (mode==1 or me.state=="land"):
+   buttons.clear()
+   shop_open=false
+   suppress_fire=true
+   bag_open=!bag_open
+   bag_page=0
+   Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if bag_open else Input.MOUSE_MODE_CAPTURED
+   return
+  if bag_open:return
   if mode==1:
-   if k==KEY_E:
+   if k==KEY_E and (shop_open or me.get("vendor",false)):
+    buttons.clear()
     shop_open=!shop_open
+    menu_tab=0
     Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if shop_open else Input.MOUSE_MODE_CAPTURED
+    return
    if shop_open:
     if k>=KEY_1 and k<=KEY_4:menu_tab=k-KEY_1
    elif k==KEY_H:enqueue("fly")
    elif k==KEY_F:enqueue("wing")
+   elif k==KEY_C:enqueue("crouch")
+   elif k==KEY_CTRL:enqueue("prone")
   elif mode==3:
-   if k==KEY_I:
-    bag_open=!bag_open
-    bag_page=0
-    Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if bag_open else Input.MOUSE_MODE_CAPTURED
-    hud.queue_redraw()
-    return
-   if bag_open:return
    var keys={KEY_5:"medical",KEY_1:"gun",KEY_Q:"take",KEY_CTRL:"prone",KEY_C:"crouch",KEY_R:"reload",KEY_G:"grenade",KEY_X:"bomb",KEY_F:"heal",KEY_E:"use",KEY_T:"supply",KEY_H:"hq",KEY_B:"build",KEY_V:"plan",KEY_Y:"type",KEY_ENTER:"give"}
    if keys.has(k):enqueue(keys[k])
- if e is InputEventMouseButton and e.pressed and bag_open:
-  if e.button_index==MOUSE_BUTTON_WHEEL_UP:bag_page-=1
-  if e.button_index==MOUSE_BUTTON_WHEEL_DOWN:bag_page+=1
-  bag_page=clampi(bag_page,0,maxi(0,ceili(me.items.size()/12.0)-1))
-  if e.position.x>=381 and e.position.x<1052 and e.position.y>=197 and e.position.y<593 and e.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
-   var idx=bag_page*12+int((e.position.y-197)/33)
-   if idx<me.items.size():enqueue("drop" if e.button_index==MOUSE_BUTTON_LEFT else "stack",idx)
-  hud.queue_redraw()
+ if shop_open or bag_open:
+  if e is InputEventMouseMotion:
+   cursor=e.position
+   hud.queue_redraw()
+  if e is InputEventMouseButton and e.pressed:
+   if bag_open and e.button_index==MOUSE_BUTTON_WHEEL_UP:bag_page-=1
+   if bag_open and e.button_index==MOUSE_BUTTON_WHEEL_DOWN:bag_page+=1
+   for button in buttons:
+    if !button[0].has_point(e.position):continue
+    var act=button[1]
+    if e.button_index==MOUSE_BUTTON_RIGHT and act=="drop":enqueue("stack",button[2])
+    if e.button_index!=MOUSE_BUTTON_LEFT:return
+    if act=="close":
+     suppress_fire=true
+     shop_open=false
+     bag_open=false
+     Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+    elif act=="tab":menu_tab=button[2]
+    else:enqueue(act,button[2])
+    break
+   hud.queue_redraw()
   return
  if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
   if mode==3 and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and me.get("hand","gun")!="gun":
@@ -1522,10 +1703,6 @@ func _input(e):
     map_id=int((e.position.y-310)/62)
     hud.queue_redraw()
    elif e.position.y>505:launch()
-  elif shop_open:
-   if e.position.x>=395 and e.position.x<=1038 and e.position.y>=141:
-    var j=int((e.position.y-141)/27)
-    if j<shoprows.size():enqueue(shoprows[j][0],shoprows[j][1])
   else:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
  if e is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and !shop_open:
   yaw-=e.relative.x*.002
@@ -1534,7 +1711,14 @@ func send_input():
  var u={"a":yaw,"v":pitch,"f":int(Input.is_physical_key_pressed(KEY_W))-int(Input.is_physical_key_pressed(KEY_S)),"r":int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),"fire":Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"e":Input.is_physical_key_pressed(KEY_E),"run":Input.is_physical_key_pressed(KEY_SHIFT)}
  if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):suppress_fire=false
  if suppress_fire or bag_open or me.get("hand","gun")!="gun":u.fire=false
- if bag_open:u.e=false
+ if bag_open or shop_open:
+  u.e=false
+  u.f=0
+  u.r=0
+  u.run=false
+ if smoke and mode==1 and !me.get("vendor",false):
+  u.f=1
+  u.run=true
  if !action_list.is_empty():u.merge(action_list.pop_front())
  if smoke and mode==3:u.fire=true
  socket.send_text(JSON.stringify(u))
@@ -1581,17 +1765,26 @@ func sync_frame():
   shop_open=false
   if st=="base":
    home.position=Vector3(me.x,500,me.z)
-   home.rotation.y=yaw
-   yaw+=.13
-   pitch=.09
+   home.rotation.y=0
+   yaw=0
+   pitch=0
+   Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
   if st=="air":
+   Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
    pitch=-.238
    for part in gun.get_children():
     if part!=hand and part!=flash:part.queue_free()
    rifle(int(me.gun),me.mods.has("grip"),me.mods.has("silencer"),me.mods.has("optic"))
    bake(gun)
   if smoke:print("SMOKE ",st," ",me.clip)
- cam.position=home.to_global(Vector3(-1.59,1.67,.88)) if st=="base" else Vector3(me.x,me.y+(.46 if st=="down" else me.get("eye",1.6)),me.z)
+ if st=="base":
+  base_target=home.to_global(Vector3(me.bx,me.eye+.085,me.bz))
+  if cam.position.distance_to(base_target)>4:cam.position=base_target
+ else:
+  cam.position=Vector3(me.x,me.y+(.46 if st=="down" else me.get("eye",1.6)),me.z)
+ if shop_open and !me.get("vendor",false):
+  shop_open=false
+  Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
  if st=="land":stream(cam.position)
  zone.position=Vector3(state.zone.x,0,state.zone.z)
  if me.shots>previous_shots:
@@ -1618,8 +1811,11 @@ func sync_frame():
  if st=="land" and me.clip==0:message="R   Перезарядить    /    Y   Сменить тип патронов"
  if state.win>=0:message="Матч завершён"
  configure()
+ if smoke and OS.get_cmdline_user_args().has("--ui-check"):
+  check_ui()
+  return
  if smoke:
-  if check_step==0:
+  if check_step==0 and me.get("vendor",false):
    for action in [["weapon",0],["mag",0],["ammo",1],["wing",0]]:enqueue(action[0],action[1])
    check_step=1
   if me.shots>0:
@@ -1640,6 +1836,8 @@ func _process(dt):
    hud.queue_redraw()
   elif now>=next_try:
    socket=WebSocketPeer.new()
+   socket.inbound_buffer_size=8388608
+   socket.max_queued_packets=1024
    socket.connect_to_url("ws://127.0.0.1:"+str(local_port))
    next_try=now+450
   return
@@ -1656,6 +1854,9 @@ func _process(dt):
   menu=false
   sync_frame()
  if menu:return
+ if mode==1:
+  cam.position=cam.position.lerp(base_target,1-exp(-27*dt))
+  hud.queue_redraw()
  counter+=dt
  if counter>=.05:
   send_input()
@@ -1671,3 +1872,30 @@ func _process(dt):
   gun.rotation=Vector3.ZERO if aim else Vector3(.01,.28,-.183)
   if slide:gun.rotation.z=-.48
   if me.reload>0:gun.rotation.x=-.48
+
+var checking=false
+func check_ui():
+ if checking or !me.get("vendor",false):return
+ checking=true
+ await photo(21)
+ var e=InputEventKey.new()
+ e.pressed=true
+ e.physical_keycode=KEY_E
+ _input(e)
+ await photo(22)
+ var click=InputEventMouseButton.new()
+ click.pressed=true
+ click.button_index=MOUSE_BUTTON_LEFT
+ click.position=Vector2(335,680)
+ _input(click)
+ while !me.owned:await get_tree().process_frame
+ click.position=Vector2(490,125)
+ _input(click)
+ await photo(23)
+ click.position=Vector2(312,225)
+ _input(click)
+ while !me.med:await get_tree().process_frame
+ e.physical_keycode=KEY_TAB
+ _input(e)
+ await photo(24)
+ get_tree().quit()

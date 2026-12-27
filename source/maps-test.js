@@ -7,6 +7,14 @@ for(let map=0;map<3;map++){
  assert.deepEqual(layout,JSON.parse(fs.readFileSync('../native/district'+map+'.json')))
  assert(Math.abs((layout.radius/320)**2-8)<1e-6)
  const w=world(true,{native:true,map,difficulty:1}),p=w.join(0)
+const cash=p.cash
+w.input(p.id,{action:"buy",i:5});w.tick(.05)
+assert.equal(p.cash,cash)
+for(let j=0;j<20;j++){w.input(p.id,{f:1,run:true,a:0});w.tick(.05)}
+assert(p.vendor&&p.bz>=-4.06)
+w.input(p.id,{a:Math.PI,action:"weapon",i:0});w.tick(.05)
+assert(!p.owned&&!p.vendor)
+w.input(p.id,{a:0});w.tick(.05)
  for(let [action,i] of [['weapon',0],['mag',0],['ammo',1],['wing',0]]){
  w.input(0,{action,i});w.tick(.05)
  }

@@ -9,7 +9,7 @@ server.once('connection',client=>{
  client.on('message',raw=>{
   const u=JSON.parse(raw)
   if(!w){
-   w=world(true,{difficulty:u.difficulty,native:true,map:u.map})
+   w=world(true,{difficulty:u.difficulty,native:true,waitForLaunch:true,map:u.map})
    id=w.join(0,u.profile||undefined).id
    return
   }

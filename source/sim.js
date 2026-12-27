@@ -1,3 +1,4 @@
+import {hangar,refreshBag} from './base.js'
 import {contents,remove,collect,pose,names} from "./field.js"
 import {district,localIndex} from "./maps.js";
 import * as arms from "./armory.js";
@@ -136,6 +137,7 @@ export function world(quick = false, settings = {}) {
   const radius=layout?.radius||320
   const geometry=layout?.collision||(settings.native?terrain.flatMap(structure):terrain)
   const nearby=localIndex(geometry)
+  let preparing=!!settings.waitForLaunch
   let s = {
     ps: [],
     bs: [],loot:[],
@@ -180,7 +182,7 @@ export function world(quick = false, settings = {}) {
         z: (b.z / 3960) * r + Math.random() * 40 - 20,
       });
     if(!bot&&settings.native) {
-      Object.assign(p,arms.init(),{ammo:0,roundType:1,shots:0,gun:0,owned:false,med:0,bandage:0,hand:"gun",stance:"stand",eye:1.6,nextSlide:0})
+      Object.assign(p,arms.init(),{slots:0,items:[],vendorDistance:8.09,bx:-5.68,bz:1.75,baseAngle:p.a,a:0,ammo:0,roundType:1,shots:0,gun:0,owned:false,med:0,bandage:0,hand:"gun",stance:"stand",eye:1.6,nextSlide:0})
     }
     if(bot&&settings.native) {
       for(let j=0;j<20&&nearby(p).some(b=>b.y<1.8&&inside(p,b,.6));j++){
@@ -282,11 +284,13 @@ export function world(quick = false, settings = {}) {
       end.x = Math.sign(p.x) * 68;
       end.z = Math.sign(p.z) * 68;
     }
+    preparing=false
     let riders = heli
       ? s.ps.filter((q) => q.t === p.t && q.seat === p.id && q.state === "base")
       : [];
     for (let q of [p, ...riders])
       Object.assign(q, {
+        ...(settings.native?{a:q.baseAngle,stance:"stand",eye:1.6}:{}),
         state: "air",
         pilot: p.id,
         air: heli,
@@ -410,6 +414,7 @@ export function world(quick = false, settings = {}) {
     s.clock += dt;
     if (s.win >= 0) {
       if (s.clock > s.reset) {
+        preparing=!!settings.waitForLaunch
         s.round++;
         s.win = -1;
         s.score.fill(0);
@@ -422,6 +427,7 @@ export function world(quick = false, settings = {}) {
     }
     s.fx = s.fx.filter((f) => (f.life -= dt) > 0);
     let z = s.zone;
+    if(!preparing){
     if ((z.turn -= dt) <= 0) {
       z.turn = 5 + Math.random() * 9;
       z.a += (Math.random() - 0.5) * 3;
@@ -432,8 +438,10 @@ export function world(quick = false, settings = {}) {
     }
     z.x += Math.cos(z.a) * dt * 2;
     z.z += Math.sin(z.a) * dt * 2;
+    }
     let dynamic=s.bs.flatMap(boxes),walls = geometry.concat(dynamic);
     for (let p of s.ps) {
+      if(preparing&&p.bot)continue
       let u = inputs[p.id] || {},
         act = u.action;
       u.action = null;
@@ -447,20 +455,36 @@ export function world(quick = false, settings = {}) {
         p.skills[u.i]++;
       if (p.state === "base") {
         if(settings.native){
+          hangar(p,act,u,dt,s.clock)
+          if(["buy","weapon","mag","ammo","pack","silencer","optic","grip","starter"].includes(act)&&!p.vendor){
+            note(p,"Подойди к торговцу и посмотри на него")
+            refreshBag(p)
+            continue
+          }
+          if(act==="starter"){
+            if(p.owned||p.cash<475||arms.used(p)+2>arms.bags[p.pack][0])note(p,"Нужно 475 ₽, пустой слот оружия и 2 места")
+            else {
+              arms.trade(p,"weapon",0);arms.trade(p,"mag");arms.trade(p,"ammo",0)
+              p.owned=true;p.roundType=0
+              note(p,"АК-74, магазин и 30 патронов · −475 ₽")
+            }
+          }
+          if(act==="buy")buy(p,u.i)
           if(["weapon","mag","ammo","pack","silencer","optic","grip"].includes(act)){
-            if(!p.owned&&!["weapon","pack"].includes(act))note(p,"Сначала выбери оружие")
+            if(act==="weapon"&&p.owned)note(p,"Оружие уже выбрано")
+            else if(!p.owned&&!["weapon","pack"].includes(act))note(p,"Сначала выбери оружие")
             else if(arms.trade(p,act,u.i)){
               if(act==="weapon")p.owned=true
               if(act==="ammo")p.roundType=u.i
               note(p,"Куплено")
             }else note(p,"Проверь уровень, слоты и баланс")
           }
-          p.slots=arms.used(p)
+          refreshBag(p)
           if(act==="wing"||act==="fly"){
             if(!p.owned||(!p.clip&&!arms.reload(p,p.roundType))) {note(p,"Купи оружие, магазин и патроны");continue}
           }
         }
-        if (act === "buy") buy(p, u.i);
+        if (!settings.native && act === "buy") buy(p, u.i);
         if (act === "wing" || act === "fly") launch(p, act === "fly");
         if (act === "seat") {
           let q = s.ps.find(
@@ -789,6 +813,7 @@ export function world(quick = false, settings = {}) {
           });
       }
     }
+    if(preparing)return
     let count = [0, 0, 0, 0];
     for (let p of s.ps)
       if (p.state === "land" && dist(p, z) <= 40) count[p.t]++;

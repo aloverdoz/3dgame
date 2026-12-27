@@ -3934,12 +3934,12 @@ function shot(p, armored) {
 
 // field.js
 var names = { med: "\u041C\u0435\u0434\u0441\u0443\u043C\u043A\u0430", bandage: "\u0411\u0438\u043D\u0442", kit: "\u041F\u0428\u041A", hammer: "\u041C\u043E\u043B\u043E\u0442\u043E\u043A", wood: "\u0414\u0435\u0440\u0435\u0432\u043E", stone: "\u0411\u0435\u0442\u043E\u043D", iron: "\u0416\u0435\u043B\u0435\u0437\u043E", frag: "\u0413\u0440\u0430\u043D\u0430\u0442\u0430", bomb: "\u0417\u0430\u0440\u044F\u0434" };
-var ammo = ["\u041E\u0411", "\u0411\u041F", "\u042D\u041A"];
+var ammo = ["\u043E\u0431\u044B\u0447\u043D\u044B\u0435", "\u0431\u0440\u043E\u043D\u0435\u0431\u043E\u0439\u043D\u044B\u0435", "\u044D\u043A\u0441\u043F\u0430\u043D\u0441\u0438\u0432\u043D\u044B\u0435"];
 function contents(p) {
   const rows = [];
   for (const key of Object.keys(slotCost)) if (p[key]) rows.push({ key, name: names[key], n: +p[key] });
   for (const [key, n] of Object.entries(p.rounds)) if (n) rows.push({ key, name: key.split(":")[0] + " " + ammo[key.split(":")[1]], n, loose: true });
-  p.mags.forEach((m, index) => rows.push({ name: models[m.id][0] + " \u2022 \u043C\u0430\u0433\u0430\u0437\u0438\u043D " + m.n + " " + ammo[m.type] + (p.load === m ? " (\u0432 \u043E\u0440\u0443\u0436\u0438\u0438)" : ""), n: 1, index }));
+  p.mags.forEach((m, index) => rows.push({ name: models[m.id][0] + " \u2022 \u043C\u0430\u0433\u0430\u0437\u0438\u043D " + (m.n ? m.n + " " + ammo[m.type] : "\u043F\u0443\u0441\u0442") + (p.load === m ? " (\u0432 \u043E\u0440\u0443\u0436\u0438\u0438)" : ""), n: 1, index }));
   return rows;
 }
 function remove(p, i, all) {
@@ -3988,6 +3988,29 @@ function pose(p, act, u, dt, now) {
   const height = { stand: 1.6, crouch: 1.03, slide: 0.65, prone: 0.38 }[p.stance];
   p.eye += Math.max(-dt * 6, Math.min(dt * 6, height - p.eye));
   return { stand: u.run ? 9 : 6, crouch: 3.1, slide: 4 + 13 * Math.max(0, p.slideEnd - now), prone: 1.55 }[p.stance];
+}
+
+// base.js
+var obstacles = [[-5.84, -5.7, 4.92, 2.6], [-6.9, -10, 5.9, 3], [6.52, -11, 4, 2.55], [3.12, -6, 0.62, 0.62], [-3.11, -13, 0.62, 0.62]];
+function walkable(x, z) {
+  return Math.abs(x) < 8.7 && Math.abs(z) < 24.9 && !obstacles.some(([cx, cz, w, d]) => Math.abs(x - cx) < w / 2 + 0.34 && Math.abs(z - cz) < d / 2 + 0.34);
+}
+function hangar(p, action, u, dt, now) {
+  const speed = pose(p, action, u, dt, now);
+  const sliding = p.stance === "slide";
+  const a = sliding ? p.slideAngle : p.a;
+  const f = sliding ? 1 : u.f || 0, r = sliding ? 0 : u.r || 0;
+  const d = speed * dt / Math.max(1, Math.hypot(f, r));
+  const x = p.bx + d * (r * Math.cos(a) - f * Math.sin(a)), z = p.bz - d * (r * Math.sin(a) + f * Math.cos(a));
+  if (walkable(x, p.bz)) p.bx = x;
+  if (walkable(p.bx, z)) p.bz = z;
+  const dx = -5.68 - p.bx, dz = -6.34 - p.bz;
+  p.vendorDistance = Math.hypot(dx, dz);
+  p.vendor = p.vendorDistance <= 3.55 && p.bz > -4.4 && -Math.sin(p.a) * dx - Math.cos(p.a) * dz > 0.57 * p.vendorDistance && Math.abs(p.v) < 0.85;
+}
+function refreshBag(p) {
+  p.items = contents(p);
+  p.slots = used(p);
 }
 
 // buildings.js
@@ -4240,6 +4263,7 @@ function world(quick = false, settings = {}) {
   const radius = layout?.radius || 320;
   const geometry = layout?.collision || (settings.native ? terrain.flatMap(structure) : terrain);
   const nearby = localIndex(geometry);
+  let preparing = !!settings.waitForLaunch;
   let s = {
     ps: [],
     bs: [],
@@ -4283,7 +4307,7 @@ function world(quick = false, settings = {}) {
         z: b.z / 3960 * r + Math.random() * 40 - 20
       });
     if (!bot && settings.native) {
-      Object.assign(p, init(), { ammo: 0, roundType: 1, shots: 0, gun: 0, owned: false, med: 0, bandage: 0, hand: "gun", stance: "stand", eye: 1.6, nextSlide: 0 });
+      Object.assign(p, init(), { slots: 0, items: [], vendorDistance: 8.09, bx: -5.68, bz: 1.75, baseAngle: p.a, a: 0, ammo: 0, roundType: 1, shots: 0, gun: 0, owned: false, med: 0, bandage: 0, hand: "gun", stance: "stand", eye: 1.6, nextSlide: 0 });
     }
     if (bot && settings.native) {
       for (let j = 0; j < 20 && nearby(p).some((b2) => b2.y < 1.8 && inside(p, b2, 0.6)); j++) {
@@ -4387,9 +4411,11 @@ function world(quick = false, settings = {}) {
       end.x = Math.sign(p.x) * 68;
       end.z = Math.sign(p.z) * 68;
     }
+    preparing = false;
     let riders = heli ? s.ps.filter((q) => q.t === p.t && q.seat === p.id && q.state === "base") : [];
     for (let q of [p, ...riders])
       Object.assign(q, {
+        ...settings.native ? { a: q.baseAngle, stance: "stand", eye: 1.6 } : {},
         state: "air",
         pilot: p.id,
         air: heli,
@@ -4498,6 +4524,7 @@ function world(quick = false, settings = {}) {
     s.clock += dt;
     if (s.win >= 0) {
       if (s.clock > s.reset) {
+        preparing = !!settings.waitForLaunch;
         s.round++;
         s.win = -1;
         s.score.fill(0);
@@ -4511,18 +4538,21 @@ function world(quick = false, settings = {}) {
     }
     s.fx = s.fx.filter((f) => (f.life -= dt) > 0);
     let z = s.zone;
-    if ((z.turn -= dt) <= 0) {
-      z.turn = 5 + Math.random() * 9;
-      z.a += (Math.random() - 0.5) * 3;
+    if (!preparing) {
+      if ((z.turn -= dt) <= 0) {
+        z.turn = 5 + Math.random() * 9;
+        z.a += (Math.random() - 0.5) * 3;
+      }
+      if (rad(z) > radius - 44) {
+        z.a = Math.atan2(-z.z, -z.x);
+        z.turn = 10;
+      }
+      z.x += Math.cos(z.a) * dt * 2;
+      z.z += Math.sin(z.a) * dt * 2;
     }
-    if (rad(z) > radius - 44) {
-      z.a = Math.atan2(-z.z, -z.x);
-      z.turn = 10;
-    }
-    z.x += Math.cos(z.a) * dt * 2;
-    z.z += Math.sin(z.a) * dt * 2;
     let dynamic = s.bs.flatMap(boxes), walls = geometry.concat(dynamic);
     for (let p of s.ps) {
+      if (preparing && p.bot) continue;
       let u = inputs[p.id] || {}, act = u.action;
       u.action = null;
       p.cd -= dt;
@@ -4535,15 +4565,34 @@ function world(quick = false, settings = {}) {
         p.skills[u.i]++;
       if (p.state === "base") {
         if (settings.native) {
+          hangar(p, act, u, dt, s.clock);
+          if (["buy", "weapon", "mag", "ammo", "pack", "silencer", "optic", "grip", "starter"].includes(act) && !p.vendor) {
+            note(p, "\u041F\u043E\u0434\u043E\u0439\u0434\u0438 \u043A \u0442\u043E\u0440\u0433\u043E\u0432\u0446\u0443 \u0438 \u043F\u043E\u0441\u043C\u043E\u0442\u0440\u0438 \u043D\u0430 \u043D\u0435\u0433\u043E");
+            refreshBag(p);
+            continue;
+          }
+          if (act === "starter") {
+            if (p.owned || p.cash < 475 || used(p) + 2 > bags[p.pack][0]) note(p, "\u041D\u0443\u0436\u043D\u043E 475 \u20BD, \u043F\u0443\u0441\u0442\u043E\u0439 \u0441\u043B\u043E\u0442 \u043E\u0440\u0443\u0436\u0438\u044F \u0438 2 \u043C\u0435\u0441\u0442\u0430");
+            else {
+              trade(p, "weapon", 0);
+              trade(p, "mag");
+              trade(p, "ammo", 0);
+              p.owned = true;
+              p.roundType = 0;
+              note(p, "\u0410\u041A-74, \u043C\u0430\u0433\u0430\u0437\u0438\u043D \u0438 30 \u043F\u0430\u0442\u0440\u043E\u043D\u043E\u0432 \xB7 \u2212475 \u20BD");
+            }
+          }
+          if (act === "buy") buy(p, u.i);
           if (["weapon", "mag", "ammo", "pack", "silencer", "optic", "grip"].includes(act)) {
-            if (!p.owned && !["weapon", "pack"].includes(act)) note(p, "\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u0432\u044B\u0431\u0435\u0440\u0438 \u043E\u0440\u0443\u0436\u0438\u0435");
+            if (act === "weapon" && p.owned) note(p, "\u041E\u0440\u0443\u0436\u0438\u0435 \u0443\u0436\u0435 \u0432\u044B\u0431\u0440\u0430\u043D\u043E");
+            else if (!p.owned && !["weapon", "pack"].includes(act)) note(p, "\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u0432\u044B\u0431\u0435\u0440\u0438 \u043E\u0440\u0443\u0436\u0438\u0435");
             else if (trade(p, act, u.i)) {
               if (act === "weapon") p.owned = true;
               if (act === "ammo") p.roundType = u.i;
               note(p, "\u041A\u0443\u043F\u043B\u0435\u043D\u043E");
             } else note(p, "\u041F\u0440\u043E\u0432\u0435\u0440\u044C \u0443\u0440\u043E\u0432\u0435\u043D\u044C, \u0441\u043B\u043E\u0442\u044B \u0438 \u0431\u0430\u043B\u0430\u043D\u0441");
           }
-          p.slots = used(p);
+          refreshBag(p);
           if (act === "wing" || act === "fly") {
             if (!p.owned || !p.clip && !reload(p, p.roundType)) {
               note(p, "\u041A\u0443\u043F\u0438 \u043E\u0440\u0443\u0436\u0438\u0435, \u043C\u0430\u0433\u0430\u0437\u0438\u043D \u0438 \u043F\u0430\u0442\u0440\u043E\u043D\u044B");
@@ -4551,7 +4600,7 @@ function world(quick = false, settings = {}) {
             }
           }
         }
-        if (act === "buy") buy(p, u.i);
+        if (!settings.native && act === "buy") buy(p, u.i);
         if (act === "wing" || act === "fly") launch(p, act === "fly");
         if (act === "seat") {
           let q = s.ps.find(
@@ -4836,6 +4885,7 @@ function world(quick = false, settings = {}) {
           });
       }
     }
+    if (preparing) return;
     let count = [0, 0, 0, 0];
     for (let p of s.ps)
       if (p.state === "land" && dist(p, z) <= 40) count[p.t]++;
@@ -4889,7 +4939,7 @@ server.once("connection", (client) => {
   client.on("message", (raw) => {
     const u = JSON.parse(raw);
     if (!w) {
-      w = world(true, { difficulty: u.difficulty, native: true, map: u.map });
+      w = world(true, { difficulty: u.difficulty, native: true, waitForLaunch: true, map: u.map });
       id = w.join(0, u.profile || void 0).id;
       return;
     }

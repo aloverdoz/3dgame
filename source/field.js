@@ -1,11 +1,11 @@
 import {used,bags,models,slotCost} from './armory.js'
 export const names={med:"Медсумка",bandage:"Бинт",kit:"ПШК",hammer:"Молоток",wood:"Дерево",stone:"Бетон",iron:"Железо",frag:"Граната",bomb:"Заряд"}
-const ammo=["ОБ","БП","ЭК"]
+const ammo=["обычные","бронебойные","экспансивные"]
 export function contents(p){
  const rows=[]
  for(const key of Object.keys(slotCost))if(p[key])rows.push({key,name:names[key],n:+p[key]})
  for(const [key,n] of Object.entries(p.rounds))if(n)rows.push({key,name:key.split(':')[0]+" "+ammo[key.split(':')[1]],n,loose:true})
- p.mags.forEach((m,index)=>rows.push({name:models[m.id][0]+" • магазин "+m.n+" "+ammo[m.type]+(p.load===m?" (в оружии)":""),n:1,index}))
+ p.mags.forEach((m,index)=>rows.push({name:models[m.id][0]+" • магазин "+(m.n?m.n+" "+ammo[m.type]:"пуст")+(p.load===m?" (в оружии)":""),n:1,index}))
  return rows
 }
 export function remove(p,i,all){
