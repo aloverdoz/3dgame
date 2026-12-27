@@ -1,3 +1,6 @@
+import {district,localIndex} from "./maps.js";
+import * as arms from "./armory.js";
+import {structure,difficulty} from "./buildings.js";
 export const colors = ["#48ed94", "#49adff", "#ff545f", "#ffd044"],
   teams = ["Малахит", "Лазурь", "Коралл", "Янтарь"],
   roles = ["Штурмовик", "Медик", "Инженер", "Пилот"];
@@ -58,6 +61,10 @@ for (let i = 0; i < 60; i++) {
   terrain.push({ x, z, w: 4, h: 2 + (i % 4), d: 4, type: "rock" });
 }
 export function ray(p, b) {
+  if(b.a){
+    let x=b.x-p.x,z=b.z-p.z,c=Math.cos(b.a),s=Math.sin(b.a)
+    return ray({x:0,z:0,y:p.y,v:p.v,a:p.a-b.a},{...b,a:0,x:x*c-z*s,z:x*s+z*c})
+  }
   let c = Math.cos(p.v),
     f = facing(p),
     lo = 0,
@@ -104,7 +111,9 @@ export function profile() {
 }
 export const level = (p) => Math.floor(p.xp.reduce((a, b) => a + b) / 300),
   points = (p) => level(p) - p.skills.reduce((a, b) => a + b);
-const inside = (p, b, r) =>
+const inside = (p,b,r) => b.a ?
+ (Math.abs((p.x-b.x)*Math.cos(b.a)-(p.z-b.z)*Math.sin(b.a))<b.w/2+r&&
+ Math.abs((p.x-b.x)*Math.sin(b.a)+(p.z-b.z)*Math.cos(b.a))<b.d/2+r):
   Math.abs(p.x - b.x) < b.w / 2 + r && Math.abs(p.z - b.z) < b.d / 2 + r;
 const gear = () => ({
   gun: 0,
@@ -120,7 +129,12 @@ const gear = () => ({
 });
 export const weight = (p) =>
   p.wood + p.stone + p.iron + p.med + p.frag + p.bomb;
-export function world(quick = false) {
+export function world(quick = false, settings = {}) {
+  const ai=difficulty[settings.difficulty]||difficulty[1];
+  const layout=settings.native&&[0,1,2].includes(settings.map)?district(settings.map):null
+  const radius=layout?.radius||320
+  const geometry=layout?.collision||(settings.native?terrain.flatMap(structure):terrain)
+  const nearby=localIndex(geometry)
   let s = {
     ps: [],
     bs: [],
@@ -137,7 +151,7 @@ export function world(quick = false) {
     serial = 100;
   function spawn(id, t, bot, prof = profile(), lock = 0) {
     let b = base(t),
-      r = quick ? 85 : 245;
+      r = quick ? 85 : radius*.76;
     let p = {
       id,
       t,
@@ -164,6 +178,15 @@ export function world(quick = false) {
         x: (b.x / 3960) * r + Math.random() * 40 - 20,
         z: (b.z / 3960) * r + Math.random() * 40 - 20,
       });
+    if(!bot&&settings.native) {
+      Object.assign(p,arms.init(),{ammo:0,roundType:1,shots:0,gun:0,owned:false,med:0})
+    }
+    if(bot&&settings.native) {
+      for(let j=0;j<20&&nearby(p).some(b=>b.y<1.8&&inside(p,b,.6));j++){
+        p.x=(b.x/3960)*r+Math.random()*40-20;
+        p.z=(b.z/3960)*r+Math.random()*40-20;
+      }
+    }
     s.ps[id] = p;
     inputs[id] = {};
     return p;
@@ -217,6 +240,11 @@ export function world(quick = false) {
     for (let q of s.ps) if (dist(q, c) < r && q.y < r) hurt(p, q, 115);
   }
   function buy(p, i) {
+    if(settings.native){
+      if([5,10].includes(i)||i>=15)return
+      let k=shop[i]?.[1]
+      if(k in arms.slotCost&&arms.used(p)+Math.ceil(arms.slotCost[k])>arms.bags[p.pack][0])return note(p,"Рюкзак заполнен")
+    }
     let item = shop[i];
     if (!item) return;
     let [name, k, c] = item;
@@ -232,7 +260,7 @@ export function world(quick = false) {
       p.clip = g[3];
     } else if (mats.includes(k) || ["med", "bomb", "frag"].includes(k)) {
       let n = mats.includes(k) ? 5 : 1;
-      if (weight(p) + n > (p.bag ? 60 : 25)) return note(p, "Рюкзак заполнен");
+      if (!settings.native&&weight(p) + n > (p.bag ? 60 : 25)) return note(p, "Рюкзак заполнен");
       p[k] += n;
     } else if (k === "ammo") p.ammo += 60;
     else if (k === "cargo" && p.cargo < 4) p.cargo++;
@@ -247,7 +275,7 @@ export function world(quick = false) {
     if (!heli && p.lock > 0) return note(p, "Крыло временно заблокировано");
     let end = quick
       ? { x: -45, z: -45 }
-      : { x: Math.sign(p.x) * 213, z: Math.sign(p.z) * 213 };
+      : { x: Math.sign(p.x) * (radius*.665), z: Math.sign(p.z) * (radius*.665) };
     if (quick) {
       end.x = Math.sign(p.x) * 68;
       end.z = Math.sign(p.z) * 68;
@@ -260,6 +288,7 @@ export function world(quick = false) {
         state: "air",
         pilot: p.id,
         air: heli,
+        duration:heli?(p.fast?60:90):180,
         left: quick ? (heli ? 3 : 6) : heli ? (p.fast ? 60 : 90) : 180,
         end,
         seat: null,
@@ -282,8 +311,8 @@ export function world(quick = false) {
     )
       return note(p, "Нужны молоток и свой ПШК в радиусе 40 м");
     if (
-      rad(pos) + 3 > 320 ||
-      [...terrain, ...s.bs].some((a) =>
+      rad(pos) + 3 > radius ||
+      [...nearby(pos), ...s.bs].some((a) =>
         inside(pos, a, Math.max(w, d) / 2 + 0.2),
       )
     )
@@ -363,7 +392,7 @@ export function world(quick = false) {
       } else if (
         hq.stock?.length &&
         p.cash >= 195 &&
-        weight(p) + 15 <= (p.bag ? 60 : 25)
+        (settings.native?arms.used(p)+3<=arms.bags[p.pack][0]:weight(p) + 15 <= (p.bag ? 60 : 25))
       ) {
         let seller = s.ps[hq.stock.shift()];
         p.cash -= 195;
@@ -393,13 +422,13 @@ export function world(quick = false) {
       z.turn = 5 + Math.random() * 9;
       z.a += (Math.random() - 0.5) * 3;
     }
-    if (rad(z) > 276) {
+    if (rad(z) > radius-44) {
       z.a = Math.atan2(-z.z, -z.x);
       z.turn = 10;
     }
     z.x += Math.cos(z.a) * dt * 2;
     z.z += Math.sin(z.a) * dt * 2;
-    let walls = terrain.concat(s.bs.flatMap(boxes));
+    let dynamic=s.bs.flatMap(boxes),walls = geometry.concat(dynamic);
     for (let p of s.ps) {
       let u = inputs[p.id] || {},
         act = u.action;
@@ -413,6 +442,20 @@ export function world(quick = false) {
       if (act === "skill" && points(p) > 0 && p.skills[u.i] < 5)
         p.skills[u.i]++;
       if (p.state === "base") {
+        if(settings.native){
+          if(["weapon","mag","ammo","pack","silencer","optic","grip"].includes(act)){
+            if(!p.owned&&!["weapon","pack"].includes(act))note(p,"Сначала выбери оружие")
+            else if(arms.trade(p,act,u.i)){
+              if(act==="weapon")p.owned=true
+              if(act==="ammo")p.roundType=u.i
+              note(p,"Куплено")
+            }else note(p,"Проверь уровень, слоты и баланс")
+          }
+          p.slots=arms.used(p)
+          if(act==="wing"||act==="fly"){
+            if(!p.owned||(!p.clip&&!arms.reload(p,p.roundType))) {note(p,"Купи оружие, магазин и патроны");continue}
+          }
+        }
         if (act === "buy") buy(p, u.i);
         if (act === "wing" || act === "fly") launch(p, act === "fly");
         if (act === "seat") {
@@ -436,7 +479,7 @@ export function world(quick = false) {
           let x = p.end.x - Math.sign(base(p.t).z) * dt * u.r * 5,
             z = p.end.z + Math.sign(base(p.t).x) * dt * u.r * 5;
           if (
-            Math.hypot(x, z) < 312 &&
+            Math.hypot(x, z) < radius-8 &&
             !walls.some((b) => inside({ x, z }, b, 1))
           )
             Object.assign(p.end, { x, z });
@@ -444,8 +487,18 @@ export function world(quick = false) {
         let k = Math.min(1, dt / p.left);
         p.x += (p.end.x - p.x) * k;
         p.z += (p.end.z - p.z) * k;
+        if(settings.native){
+          let f=p.left/(quick?(p.air?3:6):p.air?(p.duration||90):180);
+          p.y=500*Math.min(1,Math.pow(f,.54));
+        }
         p.y *= 1 - k;
         if ((p.left -= dt) <= 0) {
+          if(layout){
+            let origin={x:p.x,z:p.z}
+            for(let i=1;i<600&&nearby(p).some(b=>inside(p,b,.7));i++){
+              p.x=origin.x+Math.sin(i*2.4)*i*.25;p.z=origin.z+Math.cos(i*2.4)*i*.25
+            }
+          }
           p.state = "land";
           p.y = 0;
           if (p.air && p.pilot === p.id) earn(p, 100, 3, 80);
@@ -464,13 +517,13 @@ export function world(quick = false) {
       }
       if (p.bot) {
         if (!p.brain || (p.brain -= dt) <= 0) {
-          p.brain = 0.45 + Math.random() * 0.3;
-          let best = 80;
+          p.brain = ai.delay * (1+Math.random()*.4);
+          let best = ai.sight;
           p.enemy = null;
           for (let q of s.ps)
             if (q.t !== p.t && q.state === "land") {
               let d = dist(q, p);
-              if (d < best && (!q.camo || d < 30)) {
+              if (d < best && (!q.camo || d < 30 || q.noiseTime>s.clock)) {
                 best = d;
                 p.enemy = q.id;
               }
@@ -487,7 +540,7 @@ export function world(quick = false) {
         u = {
           f: Math.cos(ang - p.a),
           r: -Math.sin(ang - p.a),
-          fire: q?.state === "land" && Math.random() < 0.12,
+          fire: q?.state === "land" && Math.random() < ai.fire,
         };
         if (dist(p, z) < 22) {
           u.f *= 0.25;
@@ -497,7 +550,7 @@ export function world(quick = false) {
       let f = facing(p),
         l = Math.max(1, Math.hypot(u.f || 0, u.r || 0)),
         speed =
-          ((u.run ? 9 : 6) *
+          ((u.run ? 9 : 6) * (p.bot?ai.movement:1) *
             (1 + 0.04 * p.skills[0]) *
             (p.armor ? 0.86 : 1) *
             (1 - weight(p) * 0.005) *
@@ -506,8 +559,8 @@ export function world(quick = false) {
       let dx = (f.x * (u.f || 0) - f.z * (u.r || 0)) * speed,
         dz = (f.z * (u.f || 0) + f.x * (u.r || 0)) * speed;
       let blocked = () =>
-        rad(p) > 319 ||
-        walls.some(
+        rad(p) > radius-1 ||
+        nearby(p).concat(dynamic).some(
           (b) =>
             b.y < p.y + 1.75 && b.y + b.h > p.y + 0.26 && inside(p, b, 0.42),
         );
@@ -518,7 +571,7 @@ export function world(quick = false) {
       p.z += dz;
       if (blocked()) p.z = zz;
       if (p.bot && dist(p, z) > 40 && Math.hypot(p.x - x, p.z - zz) < 0.05) {
-        p.x += Math.sign(p.z || 1) * 0.01;
+        if(!settings.native)p.x += Math.sign(p.z || 1) * 0.01;
         p.avoid = s.clock + 1.1;
       }
       if (
@@ -537,7 +590,7 @@ export function world(quick = false) {
           if (!p.kit || !p.hammer) note(p, "Нужны ПШК и молоток");
           else if (s.bs.some((b) => b.t === p.t && b.kind === -1))
             note(p, "У команды уже есть ПШК");
-          else if (rad(a) > 318 || walls.some((b) => inside(a, b, 1.3)))
+          else if (rad(a) > radius-2 || walls.some((b) => inside(a, b, 1.3)))
             note(p, "Найди свободное место");
           else {
             s.bs.push({
@@ -583,7 +636,17 @@ export function world(quick = false) {
           blast(p, ahead(p, 4), 5, 250);
         }
       }
-      let g = guns[p.gun];
+      const native=settings.native&&!p.bot
+      let g=native?arms.models[p.gun]:guns[p.gun];
+      if(native){
+        p.slots=arms.used(p)
+        if(act==="type")p.roundType=(p.roundType+1)%3
+        if(act==="reload"&&!p.reload)p.reload=1.6
+        if(p.reload&&(p.reload-=dt)<=0){
+          if(!arms.reload(p,p.roundType))note(p,"Нет подходящего магазина или патронов")
+          p.reload=0
+        }
+      } else {
       if ((act === "reload" || !p.clip) && !p.reload && p.ammo && p.clip < g[3])
         p.reload = 1.6;
       if (p.reload && (p.reload -= dt) <= 0) {
@@ -592,7 +655,8 @@ export function world(quick = false) {
         if (!p.bot) p.ammo -= n;
         p.reload = 0;
       }
-      if (u.fire && p.cd <= 0 && !p.reload && p.clip) {
+      }
+      if (u.fire && p.cd <= 0 && !p.reload && (p.clip||p.hammer)) {
         let b =
           !p.bot &&
           s.bs.find(
@@ -628,8 +692,13 @@ export function world(quick = false) {
           }
           continue;
         }
-        p.clip--;
-        p.cd = p.bot ? 0.68 : g[2];
+        if(!p.clip)continue
+        if(native){
+          const recoil=arms.shot(p,false)
+          p.shots++;p.kick=recoil.kick;p.drift=recoil.drift
+          p.noiseTime=s.clock+recoil.noise
+        }else p.clip--;
+        p.cd = p.bot ? ai.cooldown : native?g[4]:g[2];
         if (!p.bot) p.xp[0]++;
         let best = 250,
           target;
@@ -650,10 +719,11 @@ export function world(quick = false) {
           }
         if (
           target &&
-          !walls.some((b) => ray(p, b) < best) &&
-          (!p.bot || Math.random() < 0.21)
+          !walls.some((b) => Math.abs(b.x-p.x)<best+b.w+b.d && Math.abs(b.z-p.z)<best+b.w+b.d && ray(p, b) < best) &&
+          (!p.bot || Math.random() < ai.accuracy)
         ) {
-          hurt(p, target, p.bot ? 10 : g[1]);
+          const modifier=native?(target.armor?[.7,.95,.48][p.load.type]/.7:[1,.9,1.18][p.load.type]):1
+          hurt(p, target, p.bot ? 10 : native?g[3]*modifier:g[1]);
           p.hit = s.clock + 0.16;
         }
         if (!p.bot || Math.random() < 0.12)
