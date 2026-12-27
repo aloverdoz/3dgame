@@ -1,5 +1,7 @@
 # Облачный рубеж • Тренировка 0.2 для Windows x64
 
+[Скачать игру для Windows x64 (ZIP)](https://github.com/aloverdoz/3dgame/archive/refs/heads/windows-0.2.0.zip)
+
 Распакуй весь ZIP в отдельную папку и запусти Cloudfront.exe. Оставь рядом Cloudfront.pck, bots.cjs и node.exe. Устанавливать Node.js или Godot не нужно. Игра запускает локальную симуляцию на 127.0.0.1. Используй Windows 10 или 11 x64 и видеокарту с поддержкой OpenGL 3.3.
 
 ## Первый матч

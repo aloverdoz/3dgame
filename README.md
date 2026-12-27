@@ -1,5 +1,7 @@
 # Облачный рубеж • Windows x64 • 0.2
 
+[Скачать игру для Windows x64 (ZIP)](https://github.com/aloverdoz/3dgame/archive/refs/heads/windows-0.2.0.zip)
+
 Одиночная тренировка в Godot с 99 ботами, тремя картами и тремя уровнями сложности. Распакуй весь архив и запусти Cloudfront.exe.
 
 [Инструкция для Windows](game/windows/README.md) · [Проект Godot](native) · [Игровая логика](source)
