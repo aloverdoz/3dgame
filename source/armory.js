@@ -18,7 +18,7 @@ export const models=[
  ["P90","5,7 × 28",660,19,.067,50,.51,.31,3]
 ]
 export const bags=[[12,0,0],[18,1,200],[26,3,480],[36,6,850]]
-export const slotCost={med:1,bomb:2,frag:1,kit:3,hammer:1,wood:.2,stone:.2,iron:.2}
+export const slotCost={bandage:1,med:2,bomb:2,frag:1,kit:3,hammer:1,wood:.2,stone:.2,iron:.2}
 export function used(p){
  return Object.entries(slotCost).reduce((n,[k,v])=>n+Math.ceil((p[k]||0)*v),0)+p.mags.length+Object.values(p.rounds).reduce((n,r)=>n+Math.ceil(r/30),0)
 }

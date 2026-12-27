@@ -1,3 +1,4 @@
+import {contents,remove,collect,pose,names} from "./field.js"
 import {district,localIndex} from "./maps.js";
 import * as arms from "./armory.js";
 import {structure,difficulty} from "./buildings.js";
@@ -18,7 +19,7 @@ export const shop = [
   ["Бетон ×5", "stone", 75],
   ["Железо ×5", "iron", 100],
   ["Боезапас +60", "ammo", 45],
-  ["Аптечка", "med", 60],
+  ["Медсумка +65", "med", 95],
   ["Граната", "frag", 90],
   ["Заряд", "bomb", 120],
   ["Броня", "armor", 250],
@@ -63,7 +64,7 @@ for (let i = 0; i < 60; i++) {
 export function ray(p, b) {
   if(b.a){
     let x=b.x-p.x,z=b.z-p.z,c=Math.cos(b.a),s=Math.sin(b.a)
-    return ray({x:0,z:0,y:p.y,v:p.v,a:p.a-b.a},{...b,a:0,x:x*c-z*s,z:x*s+z*c})
+    return ray({x:0,z:0,y:p.y,eye:p.eye,v:p.v,a:p.a-b.a},{...b,a:0,x:x*c-z*s,z:x*s+z*c})
   }
   let c = Math.cos(p.v),
     f = facing(p),
@@ -71,7 +72,7 @@ export function ray(p, b) {
     hi = 300;
   for (let [o, d, l] of [
     [b.x - p.x, f.x * c, b.w],
-    [b.y + b.h / 2 - p.y - 1.6, Math.sin(p.v), b.h],
+    [b.y + b.h / 2 - p.y - (p.eye??1.6), Math.sin(p.v), b.h],
     [b.z - p.z, f.z * c, b.d],
   ]) {
     let a = (o - l / 2) / (d || 1e-8),
@@ -137,7 +138,7 @@ export function world(quick = false, settings = {}) {
   const nearby=localIndex(geometry)
   let s = {
     ps: [],
-    bs: [],
+    bs: [],loot:[],
     zone: { x: 0, z: 0, a: 0, turn: 0, team: -1, time: 0 },
     score: [0, 0, 0, 0],
     clock: 0,
@@ -179,7 +180,7 @@ export function world(quick = false, settings = {}) {
         z: (b.z / 3960) * r + Math.random() * 40 - 20,
       });
     if(!bot&&settings.native) {
-      Object.assign(p,arms.init(),{ammo:0,roundType:1,shots:0,gun:0,owned:false,med:0})
+      Object.assign(p,arms.init(),{ammo:0,roundType:1,shots:0,gun:0,owned:false,med:0,bandage:0,hand:"gun",stance:"stand",eye:1.6,nextSlide:0})
     }
     if(bot&&settings.native) {
       for(let j=0;j<20&&nearby(p).some(b=>b.y<1.8&&inside(p,b,.6));j++){
@@ -241,7 +242,8 @@ export function world(quick = false, settings = {}) {
   }
   function buy(p, i) {
     if(settings.native){
-      if([5,10].includes(i)||i>=15)return
+      if(i===5){if(p.cash<25||arms.used(p)>=arms.bags[p.pack][0])return note(p,"Недостаточно места или денег");p.cash-=25;p.bandage++;return note(p,"Бинт · −25 ₽")}
+      if(i===10||i>=15)return
       let k=shop[i]?.[1]
       if(k in arms.slotCost&&arms.used(p)+Math.ceil(arms.slotCost[k])>arms.bags[p.pack][0])return note(p,"Рюкзак заполнен")
     }
@@ -344,6 +346,7 @@ export function world(quick = false, settings = {}) {
     let ally = s.ps.find(
       (q) => q !== p && q.t === p.t && dist(p, q) < 4 && q.state === "down",
     );
+    if(ally&&settings.native&&(p.hand!=="med"||!p.med)){p.hold=0;if(u.e)note(p,"Для реанимации возьми медсумку [5]");return}
     let target = ally || (hq && hq.t !== p.t && hq);
     if (u.e && target) {
       if (p.target !== target.id) {
@@ -354,6 +357,7 @@ export function world(quick = false, settings = {}) {
       p.need = ally ? 4 : 8;
       if (p.hold >= p.need) {
         if (ally) {
+          if(settings.native&&!--p.med)p.hand="gun"
           Object.assign(ally, { state: "land", hp: 65 });
           earn(p, 120, 1);
         } else {
@@ -409,7 +413,7 @@ export function world(quick = false, settings = {}) {
         s.round++;
         s.win = -1;
         s.score.fill(0);
-        s.bs = [];
+        s.bs = [];s.loot=[];
         Object.assign(s.zone, { x: 0, z: 0, time: 0, team: -1 });
         for (let p of s.ps)
           spawn(p.id, p.t, p.bot, { cash: p.cash, xp: p.xp, skills: p.skills });
@@ -535,7 +539,7 @@ export function world(quick = false, settings = {}) {
         if (p.avoid > s.clock) ang += 1.38;
         if (q?.state === "land") {
           p.a = Math.atan2(p.x - q.x, p.z - q.z);
-          p.v = Math.atan2(q.y - p.y - 0.5, dist(p, q));
+          p.v = Math.atan2(q.y - p.y + (q.eye??1.6)*.69-1.6, dist(p, q));
         } else p.a = ang;
         u = {
           f: Math.cos(ang - p.a),
@@ -547,10 +551,11 @@ export function world(quick = false, settings = {}) {
           u.r *= 0.25;
         }
       }
+      let pace=p.stance?pose(p,act,u,dt,s.clock):(u.run?9:6)
       let f = facing(p),
         l = Math.max(1, Math.hypot(u.f || 0, u.r || 0)),
         speed =
-          ((u.run ? 9 : 6) * (p.bot?ai.movement:1) *
+          (pace * (p.bot?ai.movement:1) *
             (1 + 0.04 * p.skills[0]) *
             (p.armor ? 0.86 : 1) *
             (1 - weight(p) * 0.005) *
@@ -558,11 +563,14 @@ export function world(quick = false, settings = {}) {
           l;
       let dx = (f.x * (u.f || 0) - f.z * (u.r || 0)) * speed,
         dz = (f.z * (u.f || 0) + f.x * (u.r || 0)) * speed;
+      if(p.stance==="slide"){
+        dx=-Math.sin(p.slideAngle)*speed*l;dz=-Math.cos(p.slideAngle)*speed*l
+      }
       let blocked = () =>
         rad(p) > radius-1 ||
         nearby(p).concat(dynamic).some(
           (b) =>
-            b.y < p.y + 1.75 && b.y + b.h > p.y + 0.26 && inside(p, b, 0.42),
+            b.y < p.y + (p.eye??1.6)+.15 && b.y + b.h > p.y + 0.26 && inside(p, b, 0.42),
         );
       let x = p.x,
         zz = p.z;
@@ -570,6 +578,7 @@ export function world(quick = false, settings = {}) {
       if (blocked()) p.x = x;
       p.z += dz;
       if (blocked()) p.z = zz;
+      if(p.stance==="slide"&&Math.hypot(p.x-x,p.z-zz)<.02)p.stance="crouch"
       if (p.bot && dist(p, z) > 40 && Math.hypot(p.x - x, p.z - zz) < 0.05) {
         if(!settings.native)p.x += Math.sign(p.z || 1) * 0.01;
         p.avoid = s.clock + 1.1;
@@ -611,7 +620,48 @@ export function world(quick = false, settings = {}) {
         if (act === "plan") p.plan = (p.plan + 1) % plans.length;
         if (act === "build") build(p);
         interact(p, { ...u, action: act }, dt);
-        if (act === "heal" && p.med) {
+        if(settings.native){
+          if(act==="gun")p.hand="gun"
+          if(act==="medical"){
+            if(!p.med&&!p.bandage)note(p,"Купи бинт или медсумку на базе")
+            else p.hand=p.bandage&&(p.hand!=="bandage"||!p.med)?"bandage":"med"
+          }
+          if(act==="drop"||act==="stack"){
+            const row=remove(p,u.i,act==="stack")
+            if(row){
+              let at=ahead(p,1.25)
+              if(rad(at)>radius-1||walls.some(b=>inside(at,b,.25)))at={x:p.x,z:p.z}
+              s.loot.push({...row,...at,id:serial++,y:p.y})
+              note(p,"На земле · "+row.name+" ×"+row.n)
+            }
+          }
+          const reachable=q=>Math.abs(p.y-q.y)<1.9&&dist(p,q)<3.6
+          const ground=s.loot.filter(reachable).sort((a,b)=>dist(p,a)-dist(p,b))
+          p.nearItem=ground[0]?.name||""
+          if(act==="take"){
+            const row=ground.find(b=>collect(p,b))
+            if(row){s.loot=s.loot.filter(b=>b!==row);note(p,"Подобрано · "+row.name)}
+            else note(p,ground.length?"Рюкзак заполнен":"Рядом нет предметов")
+          }
+          const ally=s.ps.filter(q=>q!==p&&q.t===p.t&&q.state==="land"&&q.hp<100&&reachable(q)&&
+            (q.x-p.x)*f.x+(q.z-p.z)*f.z>=.52*dist(p,q)).sort((a,b)=>dist(p,a)-dist(p,b))[0]
+          p.allyHP=ally?Math.ceil(ally.hp):-1
+          if(act==="heal"||act==="self"){
+            const q=act==="self"?p:ally
+            if(!["med","bandage"].includes(p.hand)||!p[p.hand])note(p,"Возьми купленный бинт или медсумку [5]")
+            else if(!q)note(p,"Подойди к раненому союзнику и посмотри на него")
+            else if(q.hp>=100)note(p,"Здоровье полное")
+            else{
+              let n=Math.min(100-q.hp,(p.hand==="med"?65:25)+p.skills[1]*5)
+              q.hp+=n
+              if(q!==p)earn(p,85,1)
+              note(p,(q===p?"Самолечение":"Союзник")+" +"+Math.ceil(n)+" HP")
+              if(!--p[p.hand])p.hand="gun"
+            }
+          }
+          p.items=contents(p)
+        }
+        if (!settings.native&&act === "heal" && p.med) {
           let q =
             s.ps.find(
               (q) =>
@@ -641,7 +691,7 @@ export function world(quick = false, settings = {}) {
       if(native){
         p.slots=arms.used(p)
         if(act==="type")p.roundType=(p.roundType+1)%3
-        if(act==="reload"&&!p.reload)p.reload=1.6
+        if(act==="reload"&&p.hand==="gun"&&!p.reload)p.reload=1.6
         if(p.reload&&(p.reload-=dt)<=0){
           if(!arms.reload(p,p.roundType))note(p,"Нет подходящего магазина или патронов")
           p.reload=0
@@ -656,7 +706,7 @@ export function world(quick = false, settings = {}) {
         p.reload = 0;
       }
       }
-      if (u.fire && p.cd <= 0 && !p.reload && (p.clip||p.hammer)) {
+      if (u.fire && (!native||p.hand==="gun") && p.cd <= 0 && !p.reload && (p.clip||p.hammer)) {
         let b =
           !p.bot &&
           s.bs.find(
@@ -709,8 +759,9 @@ export function world(quick = false, settings = {}) {
               z: q.z,
               y: q.y,
               w: 0.96,
-              h: 1.9,
-              d: 0.96,
+              h: (q.eye??1.6)+.3,
+              d: q.stance==="prone"?1.8:0.96,
+              a:q.stance==="prone"?q.a:0,
             });
             if (d < best) {
               best = d;
@@ -730,7 +781,7 @@ export function world(quick = false, settings = {}) {
           s.fx.push({
             x: p.x,
             z: p.z,
-            y: p.y + 1.45,
+            y: p.y + (p.eye??1.6)-.15,
             a: p.a,
             v: p.v,
             life: 0.09,

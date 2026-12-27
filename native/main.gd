@@ -1138,6 +1138,13 @@ var home=Node3D.new()
 var wings=Node3D.new()
 var flash=Node3D.new()
 var effects=Node3D.new()
+var bag_open=false
+var bag_page=0
+var suppress_fire=false
+var medical=Node3D.new()
+var roll=Node3D.new()
+var loot_root=Node3D.new()
+var loot_stamp=""
 var shop_open=false
 var selected=1
 var botnames=["ЛЁГКАЯ","СРЕДНЯЯ","ТЯЖЁЛАЯ"]
@@ -1156,7 +1163,57 @@ func lamp(node,p,c,energy,r):
  bulb.omni_range=r
  bulb.light_color=Color(c)
  bulb.light_energy=energy
+func inventory_ui():
+ var rows=me.get("items",[])
+ var cap=[12,18,26,36][int(me.pack)]
+ bag_page=clampi(bag_page,0,maxi(0,ceili(rows.size()/12.0)-1))
+ rect(350,96,740,578,ink)
+ label(387,145,"РЮКЗАК    "+str(int(me.slots))+" / "+str(cap),25,A)
+ label(388,179,"ЛКМ  Выбросить 1     ПКМ  Всю стопку     Колесо  Страницы",16,W)
+ for j in 12:
+  var n=j+bag_page*12
+  if n>=rows.size():break
+  var y=197+j*33
+  rect(381,y,671,31,"273947" if j%2==0 else "1e2f3b")
+  label(395,y+22,rows[n].name,16)
+  label(965,y+22,"× "+str(int(rows[n].n)),16,A)
+ if rows.is_empty():label(390,251,"Рюкзак пуст",19)
+ label(390,636,"I  Закрыть      Q  Подобрать рядом       Страница "+str(bag_page+1),17,teams[0])
+func render_loot():
+ var stamp=JSON.stringify(state.get("loot",[]))
+ if stamp==loot_stamp:return
+ loot_stamp=stamp
+ for n in loot_root.get_children():n.queue_free()
+ for row in state.loot:
+  var x=row.x
+  var z=row.z
+  var y=row.y+.22
+  hull(x,y,z,.51,.28,.37,"746441")
+  post(x,y+.14,z,.49,.032,.35,A,3)
+  for a in [-1,1]:post(x+a*.136,y,z,.05,.32,.4,D)
+ bake(loot_root)
 func extras():
+ add_child(loot_root)
+ cam.add_child(medical)
+ cam.add_child(roll)
+ medical.position=Vector3(.191,-.159,-.44)
+ roll.position=medical.position
+ for holder in [medical,roll]:
+  holder.rotation=Vector3(-.25,-.3,-.17)
+  beam(Vector3(.19,-.24,.39),Vector3(.063,-.098,.023),.117,W,71)
+  hull(.063,-.085,.024,.094,.093,.126,D)
+  if holder==medical:
+   hull(0,0,0,.261,.18,.108,"617040")
+   hull(0,0,.051,.172,.143,.032,"465732")
+   for side in [-1,1]:hull(side*.098,0,.001,.02,.189,.126,D)
+   post(0,0,.071,.104,.027,.01,W)
+   post(0,0,.071,.027,.104,.011,W)
+  else:
+   beam(Vector3(-.073,.012,0),Vector3(.073,.012,0),.109,"d7d4be",1)
+   for i in range(-4,5):beam(Vector3(i*.016,.012,0),Vector3(i*.016+.004,.012,0),.113,"aaa793",1)
+   hull(0,.01,0,.048,.11,.115,"c4aa7e")
+  bake(holder)
+  holder.visible=false
  add_child(home)
  cam.add_child(wings)
  gun.add_child(flash)
@@ -1203,7 +1260,10 @@ func configure():
  var fly=me.state=="air"
  mode=1 if b else 2 if fly else 3
  wings.visible=fly
- gun.visible=mode==3
+ var held=me.get("hand","gun")
+ gun.visible=mode==3 and held=="gun"
+ roll.visible=mode==3 and held=="bandage"
+ medical.visible=mode==3 and held=="med"
  home.visible=b
  cam.environment.fog_density=.00077 if b or fly else .0029
  cam.fov=78 if fly else 68
@@ -1320,6 +1380,23 @@ func display():
    rect(720+i*10-3,404,7,2,W)
    rect(719,405+i*10-3,2,7,W)
   rect(719,404,2,2,O)
+ if mode==3 and !review and me.state=="land":
+  var pose={"stand":"СТОЯ","crouch":"СИДЯ","prone":"ЛЁЖА","slide":"ПОДКАТ"}
+  rect(38,657,367,35,ink)
+  label(51,681,pose.get(me.stance,"")+"   •   C  Присед   Ctrl  Лечь   I  Рюкзак",15,A)
+  if me.hand!="gun":
+   rect(1012,699,391,79,ink)
+   label(1028,728,("БИНТ" if me.hand=="bandage" else "МЕДСУМКА")+" ×"+str(int(me[me.hand])),19,teams[0])
+   label(1028,757,"ЛКМ  Себе    F  Союзнику    1  Оружие",16)
+  else:
+   rect(1118,654,290,36,ink)
+   label(1135,678,"5  Лечение      Y  Боеприпасы",15)
+  if me.get("allyHP",-1)>=0:label(628,475,"F   Союзник   "+str(int(me.allyHP))+" HP",17,teams[0])
+  if me.get("nearItem","")!="":label(564,569,"Q   Подобрать   "+me.nearItem,18,A)
+  if me.hold>0:
+   rect(586,510,268,8,D)
+   rect(586,510,268*me.hold/me.need,8,teams[0])
+  if bag_open:inventory_ui()
  if message!="":label(515,660,message,18,A)
 var server_pid=-1
 var local_port=8796
@@ -1348,7 +1425,10 @@ func shop_ui():
   shoprows=[["grip",0,"Рукоятка",150],["silencer",0,"Глушитель",150],["optic",0,"Коллиматор",150],["pack",1,"Рюкзак 18   /   Ур. 1",200],["pack",2,"Рюкзак 26   /   Ур. 3",480],["pack",3,"Рюкзак 36   /   Ур. 6",850]]
  else:
   for i in 15:
-   if i in [5,10]:continue
+   if i==10:continue
+   if i==5:
+    shoprows.append(["buy",5,"Бинт +25",25])
+    continue
    shoprows.append(["buy",i,data.shop[i][0],data.shop[i][2]])
  for i in shoprows.size():
   var row=shoprows[i]
@@ -1398,6 +1478,7 @@ func _input(e):
    hud.queue_redraw()
    return
   if k==KEY_ESCAPE:
+   bag_open=false
    shop_open=false
    Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
    return
@@ -1410,9 +1491,29 @@ func _input(e):
    elif k==KEY_H:enqueue("fly")
    elif k==KEY_F:enqueue("wing")
   elif mode==3:
-   var keys={KEY_R:"reload",KEY_G:"grenade",KEY_X:"bomb",KEY_F:"heal",KEY_E:"use",KEY_T:"supply",KEY_H:"hq",KEY_B:"build",KEY_V:"plan",KEY_C:"type",KEY_ENTER:"give"}
+   if k==KEY_I:
+    bag_open=!bag_open
+    bag_page=0
+    Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if bag_open else Input.MOUSE_MODE_CAPTURED
+    hud.queue_redraw()
+    return
+   if bag_open:return
+   var keys={KEY_5:"medical",KEY_1:"gun",KEY_Q:"take",KEY_CTRL:"prone",KEY_C:"crouch",KEY_R:"reload",KEY_G:"grenade",KEY_X:"bomb",KEY_F:"heal",KEY_E:"use",KEY_T:"supply",KEY_H:"hq",KEY_B:"build",KEY_V:"plan",KEY_Y:"type",KEY_ENTER:"give"}
    if keys.has(k):enqueue(keys[k])
+ if e is InputEventMouseButton and e.pressed and bag_open:
+  if e.button_index==MOUSE_BUTTON_WHEEL_UP:bag_page-=1
+  if e.button_index==MOUSE_BUTTON_WHEEL_DOWN:bag_page+=1
+  bag_page=clampi(bag_page,0,maxi(0,ceili(me.items.size()/12.0)-1))
+  if e.position.x>=381 and e.position.x<1052 and e.position.y>=197 and e.position.y<593 and e.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+   var idx=bag_page*12+int((e.position.y-197)/33)
+   if idx<me.items.size():enqueue("drop" if e.button_index==MOUSE_BUTTON_LEFT else "stack",idx)
+  hud.queue_redraw()
+  return
  if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
+  if mode==3 and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and me.get("hand","gun")!="gun":
+   suppress_fire=true
+   enqueue("self")
+   return
   if menu:
    if e.position.x>110 and e.position.x<550 and e.position.y>=310 and e.position.y<496:
     selected=int((e.position.y-310)/62)
@@ -1431,6 +1532,9 @@ func _input(e):
   pitch=clampf(pitch-e.relative.y*.002,-1.45,1.45)
 func send_input():
  var u={"a":yaw,"v":pitch,"f":int(Input.is_physical_key_pressed(KEY_W))-int(Input.is_physical_key_pressed(KEY_S)),"r":int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),"fire":Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"e":Input.is_physical_key_pressed(KEY_E),"run":Input.is_physical_key_pressed(KEY_SHIFT)}
+ if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):suppress_fire=false
+ if suppress_fire or bag_open or me.get("hand","gun")!="gun":u.fire=false
+ if bag_open:u.e=false
  if !action_list.is_empty():u.merge(action_list.pop_front())
  if smoke and mode==3:u.fire=true
  socket.send_text(JSON.stringify(u))
@@ -1469,6 +1573,7 @@ func forts():
 func sync_frame():
  var st=me.state
  if st!=prev_state:
+  bag_open=false
   previous_shots=me.shots
   prev_state=st
   yaw=me.a
@@ -1486,7 +1591,7 @@ func sync_frame():
    rifle(int(me.gun),me.mods.has("grip"),me.mods.has("silencer"),me.mods.has("optic"))
    bake(gun)
   if smoke:print("SMOKE ",st," ",me.clip)
- cam.position=home.to_global(Vector3(-1.59,1.67,.88)) if st=="base" else Vector3(me.x,me.y+(.46 if st=="down" else 1.65),me.z)
+ cam.position=home.to_global(Vector3(-1.59,1.67,.88)) if st=="base" else Vector3(me.x,me.y+(.46 if st=="down" else me.get("eye",1.6)),me.z)
  if st=="land":stream(cam.position)
  zone.position=Vector3(state.zone.x,0,state.zone.z)
  if me.shots>previous_shots:
@@ -1507,9 +1612,10 @@ func sync_frame():
   else:beam(pos,pos+Basis.from_euler(Vector3(f.v,f.a,0))*Vector3.FORWARD*minf(32,f.len),.023,A,3)
  bake(effects)
  forts()
+ render_loot()
  message=me.get("msg","") if me.until>state.clock else ""
  if st=="down":message="Ранение   /   "+str(ceili(me.wait))+" с     ENTER   На базу"
- if st=="land" and me.clip==0:message="R   Перезарядить    /    C   Сменить тип патронов"
+ if st=="land" and me.clip==0:message="R   Перезарядить    /    Y   Сменить тип патронов"
  if state.win>=0:message="Матч завершён"
  configure()
  if smoke:
@@ -1557,8 +1663,11 @@ func _process(dt):
  cam.rotation=Vector3(pitch,yaw,0)
  flash.visible=now<shot_until and !me.mods.has("silencer")
  if mode==3:
-  var aim=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+  var aim=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and me.hand=="gun" and !bag_open
+  var slide=me.stance=="slide"
+  if slide:cam.rotation.z=-.064
   cam.fov=49 if aim else 68
   gun.position=Vector3(0,-.143,-.47) if aim else Vector3(.229,-.222,-.482)
   gun.rotation=Vector3.ZERO if aim else Vector3(.01,.28,-.183)
+  if slide:gun.rotation.z=-.48
   if me.reload>0:gun.rotation.x=-.48

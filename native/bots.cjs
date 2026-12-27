@@ -3850,6 +3850,146 @@ var require_websocket_server = __commonJS({
   }
 });
 
+// armory.js
+var models = [
+  ["\u0410\u041A-74", "5,45 \xD7 39", 400, 31, 0.1, 30, 1.3, 0.51, 0],
+  ["SCAR-H", "7,62 \xD7 51", 780, 46, 0.12, 20, 2.1, 0.68, 2],
+  ["M16A4", "5,56 \xD7 45", 560, 32, 0.09, 30, 1.08, 0.38, 1],
+  ["MP5", "9 \xD7 19", 350, 21, 0.075, 30, 0.59, 0.22, 0],
+  ["\u0410\u041A\u041C", "7,62 \xD7 39", 420, 39, 0.11, 30, 1.86, 0.75, 0],
+  ["G36C", "5,56 \xD7 45", 610, 29, 0.085, 30, 1.2, 0.43, 1],
+  ["AUG A3", "5,56 \xD7 45", 620, 33, 0.095, 30, 1.12, 0.34, 2],
+  ["\u0420\u041F\u041A-74", "5,45 \xD7 39", 750, 34, 0.105, 45, 1.44, 0.55, 2],
+  ["M249", "5,56 \xD7 45", 990, 27, 0.08, 100, 1.62, 0.75, 4],
+  ["\u0421\u0412\u0414", "7,62 \xD7 54", 880, 74, 0.42, 10, 3.8, 0.53, 3],
+  ["M24", "7,62 \xD7 51", 920, 105, 1.15, 5, 4.55, 0.59, 4],
+  ["\u0421\u0430\u0439\u0433\u0430-12", "12/70", 480, 88, 0.43, 8, 3.92, 0.93, 1],
+  ["Glock 17", "9 \xD7 19", 170, 24, 0.17, 17, 0.92, 0.49, 0],
+  ["\u041F\u041C", "9 \xD7 18", 90, 28, 0.2, 8, 1.27, 0.48, 0],
+  ["UMP45", ".45 ACP", 450, 28, 0.11, 25, 0.89, 0.41, 1],
+  ["P90", "5,7 \xD7 28", 660, 19, 0.067, 50, 0.51, 0.31, 3]
+];
+var bags = [[12, 0, 0], [18, 1, 200], [26, 3, 480], [36, 6, 850]];
+var slotCost = { bandage: 1, med: 2, bomb: 2, frag: 1, kit: 3, hammer: 1, wood: 0.2, stone: 0.2, iron: 0.2 };
+function used(p) {
+  return Object.entries(slotCost).reduce((n, [k, v]) => n + Math.ceil((p[k] || 0) * v), 0) + p.mags.length + Object.values(p.rounds).reduce((n, r) => n + Math.ceil(r / 30), 0);
+}
+function init() {
+  return { mags: [], rounds: {}, pack: 0, mods: {}, gun: 0, clip: 0, load: null };
+}
+function trade(p, key, i = 0) {
+  const m = models[p.gun], lvl = Math.floor(p.xp.reduce((a, b) => a + b) / 300);
+  let cost, slots = 0, apply;
+  if (key === "weapon" && models[i]) {
+    if (lvl < models[i][8] || p.mags.length) return false;
+    cost = models[i][2];
+    apply = () => {
+      p.gun = i;
+      p.mods = {};
+    };
+  } else if (key === "pack" && bags[i] && i > p.pack && lvl >= bags[i][1]) {
+    cost = bags[i][2];
+    apply = () => p.pack = i;
+  } else if (key === "mag") {
+    cost = 35;
+    slots = 1;
+    apply = () => p.mags.push({ id: p.gun, n: 0, type: 0 });
+  } else if (key === "ammo" && [0, 1, 2].includes(i)) {
+    cost = [40, 90, 65][i];
+    slots = 1;
+    let k = m[1] + ":" + i;
+    apply = () => p.rounds[k] = (p.rounds[k] || 0) + 30;
+  } else if (["grip", "silencer", "optic"].includes(key) && !p.mods[key]) {
+    if (key === "grip" && [12, 13].includes(p.gun)) return false;
+    cost = 150;
+    apply = () => p.mods[key] = true;
+  } else return false;
+  if (p.cash < cost || used(p) + slots > bags[p.pack][0]) return false;
+  p.cash -= cost;
+  apply();
+  return true;
+}
+function reload(p, type) {
+  let k = models[p.gun][1] + ":" + type;
+  let next = p.mags.find((m) => m.id === p.gun && m.n && m.type === type && m !== p.load);
+  if (!next) next = p.mags.find((m) => m.id === p.gun && !m.n);
+  if (!next) return false;
+  if (!next.n) {
+    if (!p.rounds[k]) return false;
+    next.n = Math.min(p.rounds[k], models[p.gun][5]);
+    next.type = type;
+    p.rounds[k] -= next.n;
+  }
+  p.load = next;
+  p.clip = next.n;
+  return true;
+}
+function shot(p, armored) {
+  if (!p.load?.n) return null;
+  const m = models[p.gun];
+  p.clip = --p.load.n;
+  let factor = p.mods.grip ? 0.72 : 1;
+  return { kick: m[6] * factor, drift: (Math.random() * 2 - 1) * m[7] * factor, noise: p.mods.silencer ? 0.4 : 1, damage: m[3] * (armored ? [0.7, 0.95, 0.48] : [1, 0.9, 1.18])[p.load.type] };
+}
+
+// field.js
+var names = { med: "\u041C\u0435\u0434\u0441\u0443\u043C\u043A\u0430", bandage: "\u0411\u0438\u043D\u0442", kit: "\u041F\u0428\u041A", hammer: "\u041C\u043E\u043B\u043E\u0442\u043E\u043A", wood: "\u0414\u0435\u0440\u0435\u0432\u043E", stone: "\u0411\u0435\u0442\u043E\u043D", iron: "\u0416\u0435\u043B\u0435\u0437\u043E", frag: "\u0413\u0440\u0430\u043D\u0430\u0442\u0430", bomb: "\u0417\u0430\u0440\u044F\u0434" };
+var ammo = ["\u041E\u0411", "\u0411\u041F", "\u042D\u041A"];
+function contents(p) {
+  const rows = [];
+  for (const key of Object.keys(slotCost)) if (p[key]) rows.push({ key, name: names[key], n: +p[key] });
+  for (const [key, n] of Object.entries(p.rounds)) if (n) rows.push({ key, name: key.split(":")[0] + " " + ammo[key.split(":")[1]], n, loose: true });
+  p.mags.forEach((m, index) => rows.push({ name: models[m.id][0] + " \u2022 \u043C\u0430\u0433\u0430\u0437\u0438\u043D " + m.n + " " + ammo[m.type] + (p.load === m ? " (\u0432 \u043E\u0440\u0443\u0436\u0438\u0438)" : ""), n: 1, index }));
+  return rows;
+}
+function remove(p, i, all) {
+  let row = contents(p)[i];
+  if (!row) return;
+  if (row.index != null) {
+    row.mag = p.mags.splice(row.index, 1)[0];
+    if (row.mag === p.load) {
+      p.load = null;
+      p.clip = 0;
+      p.reload = 0;
+      row.name = row.name.replace(" (\u0432 \u043E\u0440\u0443\u0436\u0438\u0438)", "");
+    }
+  } else {
+    if (!all) row.n = 1;
+    const obj = row.loose ? p.rounds : p;
+    obj[row.key] -= row.n;
+    if (p.hand === row.key && !obj[row.key]) p.hand = "gun";
+  }
+  return row;
+}
+function collect(p, row) {
+  const copy = { ...p, mags: p.mags.slice(), rounds: { ...p.rounds } };
+  if (row.mag) copy.mags.push(row.mag);
+  else {
+    const obj = row.loose ? copy.rounds : copy;
+    if (["hammer", "kit"].includes(row.key) && obj[row.key]) return false;
+    obj[row.key] = (obj[row.key] || 0) + row.n;
+  }
+  if (used(copy) > bags[p.pack][0]) return false;
+  Object.assign(p, copy);
+  return true;
+}
+function pose(p, act, u, dt, now) {
+  if (p.stance === "slide") {
+    if (now >= p.slideEnd) p.stance = "crouch";
+  } else if (act === "prone") p.stance = p.stance === "prone" ? "stand" : "prone";
+  else if (act === "crouch") {
+    if (p.stance === "stand" && u.run && (u.f || u.r) && now >= p.nextSlide) {
+      p.stance = "slide";
+      p.slideEnd = now + 0.65;
+      p.nextSlide = now + 1.6;
+      p.slideAngle = p.a - Math.atan2(u.r || 0, u.f || 0);
+    } else p.stance = p.stance === "crouch" ? "stand" : "crouch";
+  }
+  const height = { stand: 1.6, crouch: 1.03, slide: 0.65, prone: 0.38 }[p.stance];
+  p.eye += Math.max(-dt * 6, Math.min(dt * 6, height - p.eye));
+  return { stand: u.run ? 9 : 6, crouch: 3.1, slide: 4 + 13 * Math.max(0, p.slideEnd - now), prone: 1.55 }[p.stance];
+}
+
 // buildings.js
 var difficulty = [
   { delay: 0.86, sight: 47, fire: 0.065, accuracy: 0.1, cooldown: 0.91, movement: 0.76 },
@@ -3978,88 +4118,6 @@ function localIndex(list) {
   return (p) => table.get(Math.floor(p.x / 32) * 1024 + Math.floor(p.z / 32)) || [];
 }
 
-// armory.js
-var models = [
-  ["\u0410\u041A-74", "5,45 \xD7 39", 400, 31, 0.1, 30, 1.3, 0.51, 0],
-  ["SCAR-H", "7,62 \xD7 51", 780, 46, 0.12, 20, 2.1, 0.68, 2],
-  ["M16A4", "5,56 \xD7 45", 560, 32, 0.09, 30, 1.08, 0.38, 1],
-  ["MP5", "9 \xD7 19", 350, 21, 0.075, 30, 0.59, 0.22, 0],
-  ["\u0410\u041A\u041C", "7,62 \xD7 39", 420, 39, 0.11, 30, 1.86, 0.75, 0],
-  ["G36C", "5,56 \xD7 45", 610, 29, 0.085, 30, 1.2, 0.43, 1],
-  ["AUG A3", "5,56 \xD7 45", 620, 33, 0.095, 30, 1.12, 0.34, 2],
-  ["\u0420\u041F\u041A-74", "5,45 \xD7 39", 750, 34, 0.105, 45, 1.44, 0.55, 2],
-  ["M249", "5,56 \xD7 45", 990, 27, 0.08, 100, 1.62, 0.75, 4],
-  ["\u0421\u0412\u0414", "7,62 \xD7 54", 880, 74, 0.42, 10, 3.8, 0.53, 3],
-  ["M24", "7,62 \xD7 51", 920, 105, 1.15, 5, 4.55, 0.59, 4],
-  ["\u0421\u0430\u0439\u0433\u0430-12", "12/70", 480, 88, 0.43, 8, 3.92, 0.93, 1],
-  ["Glock 17", "9 \xD7 19", 170, 24, 0.17, 17, 0.92, 0.49, 0],
-  ["\u041F\u041C", "9 \xD7 18", 90, 28, 0.2, 8, 1.27, 0.48, 0],
-  ["UMP45", ".45 ACP", 450, 28, 0.11, 25, 0.89, 0.41, 1],
-  ["P90", "5,7 \xD7 28", 660, 19, 0.067, 50, 0.51, 0.31, 3]
-];
-var bags = [[12, 0, 0], [18, 1, 200], [26, 3, 480], [36, 6, 850]];
-var slotCost = { med: 1, bomb: 2, frag: 1, kit: 3, hammer: 1, wood: 0.2, stone: 0.2, iron: 0.2 };
-function used(p) {
-  return Object.entries(slotCost).reduce((n, [k, v]) => n + Math.ceil((p[k] || 0) * v), 0) + p.mags.length + Object.values(p.rounds).reduce((n, r) => n + Math.ceil(r / 30), 0);
-}
-function init() {
-  return { mags: [], rounds: {}, pack: 0, mods: {}, gun: 0, clip: 0, load: null };
-}
-function trade(p, key, i = 0) {
-  const m = models[p.gun], lvl = Math.floor(p.xp.reduce((a, b) => a + b) / 300);
-  let cost, slots = 0, apply;
-  if (key === "weapon" && models[i]) {
-    if (lvl < models[i][8] || p.mags.length) return false;
-    cost = models[i][2];
-    apply = () => {
-      p.gun = i;
-      p.mods = {};
-    };
-  } else if (key === "pack" && bags[i] && i > p.pack && lvl >= bags[i][1]) {
-    cost = bags[i][2];
-    apply = () => p.pack = i;
-  } else if (key === "mag") {
-    cost = 35;
-    slots = 1;
-    apply = () => p.mags.push({ id: p.gun, n: 0, type: 0 });
-  } else if (key === "ammo" && [0, 1, 2].includes(i)) {
-    cost = [40, 90, 65][i];
-    slots = 1;
-    let k = m[1] + ":" + i;
-    apply = () => p.rounds[k] = (p.rounds[k] || 0) + 30;
-  } else if (["grip", "silencer", "optic"].includes(key) && !p.mods[key]) {
-    if (key === "grip" && [12, 13].includes(p.gun)) return false;
-    cost = 150;
-    apply = () => p.mods[key] = true;
-  } else return false;
-  if (p.cash < cost || used(p) + slots > bags[p.pack][0]) return false;
-  p.cash -= cost;
-  apply();
-  return true;
-}
-function reload(p, type) {
-  let k = models[p.gun][1] + ":" + type;
-  let next = p.mags.find((m) => m.id === p.gun && m.n && m.type === type && m !== p.load);
-  if (!next) next = p.mags.find((m) => m.id === p.gun && !m.n);
-  if (!next) return false;
-  if (!next.n) {
-    if (!p.rounds[k]) return false;
-    next.n = Math.min(p.rounds[k], models[p.gun][5]);
-    next.type = type;
-    p.rounds[k] -= next.n;
-  }
-  p.load = next;
-  p.clip = next.n;
-  return true;
-}
-function shot(p, armored) {
-  if (!p.load?.n) return null;
-  const m = models[p.gun];
-  p.clip = --p.load.n;
-  let factor = p.mods.grip ? 0.72 : 1;
-  return { kick: m[6] * factor, drift: (Math.random() * 2 - 1) * m[7] * factor, noise: p.mods.silencer ? 0.4 : 1, damage: m[3] * (armored ? [0.7, 0.95, 0.48] : [1, 0.9, 1.18])[p.load.type] };
-}
-
 // sim.js
 var roles = ["\u0428\u0442\u0443\u0440\u043C\u043E\u0432\u0438\u043A", "\u041C\u0435\u0434\u0438\u043A", "\u0418\u043D\u0436\u0435\u043D\u0435\u0440", "\u041F\u0438\u043B\u043E\u0442"];
 var guns = [
@@ -4076,7 +4134,7 @@ var shop = [
   ["\u0411\u0435\u0442\u043E\u043D \xD75", "stone", 75],
   ["\u0416\u0435\u043B\u0435\u0437\u043E \xD75", "iron", 100],
   ["\u0411\u043E\u0435\u0437\u0430\u043F\u0430\u0441 +60", "ammo", 45],
-  ["\u0410\u043F\u0442\u0435\u0447\u043A\u0430", "med", 60],
+  ["\u041C\u0435\u0434\u0441\u0443\u043C\u043A\u0430 +65", "med", 95],
   ["\u0413\u0440\u0430\u043D\u0430\u0442\u0430", "frag", 90],
   ["\u0417\u0430\u0440\u044F\u0434", "bomb", 120],
   ["\u0411\u0440\u043E\u043D\u044F", "armor", 250],
@@ -4119,12 +4177,12 @@ for (let i = 0; i < 60; i++) {
 function ray(p, b) {
   if (b.a) {
     let x = b.x - p.x, z = b.z - p.z, c2 = Math.cos(b.a), s = Math.sin(b.a);
-    return ray({ x: 0, z: 0, y: p.y, v: p.v, a: p.a - b.a }, { ...b, a: 0, x: x * c2 - z * s, z: x * s + z * c2 });
+    return ray({ x: 0, z: 0, y: p.y, eye: p.eye, v: p.v, a: p.a - b.a }, { ...b, a: 0, x: x * c2 - z * s, z: x * s + z * c2 });
   }
   let c = Math.cos(p.v), f = facing(p), lo = 0, hi = 300;
   for (let [o, d, l] of [
     [b.x - p.x, f.x * c, b.w],
-    [b.y + b.h / 2 - p.y - 1.6, Math.sin(p.v), b.h],
+    [b.y + b.h / 2 - p.y - (p.eye ?? 1.6), Math.sin(p.v), b.h],
     [b.z - p.z, f.z * c, b.d]
   ]) {
     let a = (o - l / 2) / (d || 1e-8), e = (o + l / 2) / (d || 1e-8);
@@ -4185,6 +4243,7 @@ function world(quick = false, settings = {}) {
   let s = {
     ps: [],
     bs: [],
+    loot: [],
     zone: { x: 0, z: 0, a: 0, turn: 0, team: -1, time: 0 },
     score: [0, 0, 0, 0],
     clock: 0,
@@ -4224,7 +4283,7 @@ function world(quick = false, settings = {}) {
         z: b.z / 3960 * r + Math.random() * 40 - 20
       });
     if (!bot && settings.native) {
-      Object.assign(p, init(), { ammo: 0, roundType: 1, shots: 0, gun: 0, owned: false, med: 0 });
+      Object.assign(p, init(), { ammo: 0, roundType: 1, shots: 0, gun: 0, owned: false, med: 0, bandage: 0, hand: "gun", stance: "stand", eye: 1.6, nextSlide: 0 });
     }
     if (bot && settings.native) {
       for (let j = 0; j < 20 && nearby(p).some((b2) => b2.y < 1.8 && inside(p, b2, 0.6)); j++) {
@@ -4286,7 +4345,13 @@ function world(quick = false, settings = {}) {
   }
   function buy(p, i) {
     if (settings.native) {
-      if ([5, 10].includes(i) || i >= 15) return;
+      if (i === 5) {
+        if (p.cash < 25 || used(p) >= bags[p.pack][0]) return note(p, "\u041D\u0435\u0434\u043E\u0441\u0442\u0430\u0442\u043E\u0447\u043D\u043E \u043C\u0435\u0441\u0442\u0430 \u0438\u043B\u0438 \u0434\u0435\u043D\u0435\u0433");
+        p.cash -= 25;
+        p.bandage++;
+        return note(p, "\u0411\u0438\u043D\u0442 \xB7 \u221225 \u20BD");
+      }
+      if (i === 10 || i >= 15) return;
       let k2 = shop[i]?.[1];
       if (k2 in slotCost && used(p) + Math.ceil(slotCost[k2]) > bags[p.pack][0]) return note(p, "\u0420\u044E\u043A\u0437\u0430\u043A \u0437\u0430\u043F\u043E\u043B\u043D\u0435\u043D");
     }
@@ -4371,6 +4436,11 @@ function world(quick = false, settings = {}) {
     let ally = s.ps.find(
       (q) => q !== p && q.t === p.t && dist(p, q) < 4 && q.state === "down"
     );
+    if (ally && settings.native && (p.hand !== "med" || !p.med)) {
+      p.hold = 0;
+      if (u.e) note(p, "\u0414\u043B\u044F \u0440\u0435\u0430\u043D\u0438\u043C\u0430\u0446\u0438\u0438 \u0432\u043E\u0437\u044C\u043C\u0438 \u043C\u0435\u0434\u0441\u0443\u043C\u043A\u0443 [5]");
+      return;
+    }
     let target = ally || hq && hq.t !== p.t && hq;
     if (u.e && target) {
       if (p.target !== target.id) {
@@ -4381,6 +4451,7 @@ function world(quick = false, settings = {}) {
       p.need = ally ? 4 : 8;
       if (p.hold >= p.need) {
         if (ally) {
+          if (settings.native && !--p.med) p.hand = "gun";
           Object.assign(ally, { state: "land", hp: 65 });
           earn(p, 120, 1);
         } else {
@@ -4431,6 +4502,7 @@ function world(quick = false, settings = {}) {
         s.win = -1;
         s.score.fill(0);
         s.bs = [];
+        s.loot = [];
         Object.assign(s.zone, { x: 0, z: 0, time: 0, team: -1 });
         for (let p of s.ps)
           spawn(p.id, p.t, p.bot, { cash: p.cash, xp: p.xp, skills: p.skills });
@@ -4549,7 +4621,7 @@ function world(quick = false, settings = {}) {
         if (p.avoid > s.clock) ang += 1.38;
         if (q?.state === "land") {
           p.a = Math.atan2(p.x - q.x, p.z - q.z);
-          p.v = Math.atan2(q.y - p.y - 0.5, dist(p, q));
+          p.v = Math.atan2(q.y - p.y + (q.eye ?? 1.6) * 0.69 - 1.6, dist(p, q));
         } else p.a = ang;
         u = {
           f: Math.cos(ang - p.a),
@@ -4561,16 +4633,22 @@ function world(quick = false, settings = {}) {
           u.r *= 0.25;
         }
       }
-      let f = facing(p), l = Math.max(1, Math.hypot(u.f || 0, u.r || 0)), speed = (u.run ? 9 : 6) * (p.bot ? ai.movement : 1) * (1 + 0.04 * p.skills[0]) * (p.armor ? 0.86 : 1) * (1 - weight(p) * 5e-3) * dt / l;
+      let pace = p.stance ? pose(p, act, u, dt, s.clock) : u.run ? 9 : 6;
+      let f = facing(p), l = Math.max(1, Math.hypot(u.f || 0, u.r || 0)), speed = pace * (p.bot ? ai.movement : 1) * (1 + 0.04 * p.skills[0]) * (p.armor ? 0.86 : 1) * (1 - weight(p) * 5e-3) * dt / l;
       let dx = (f.x * (u.f || 0) - f.z * (u.r || 0)) * speed, dz = (f.z * (u.f || 0) + f.x * (u.r || 0)) * speed;
+      if (p.stance === "slide") {
+        dx = -Math.sin(p.slideAngle) * speed * l;
+        dz = -Math.cos(p.slideAngle) * speed * l;
+      }
       let blocked = () => rad(p) > radius - 1 || nearby(p).concat(dynamic).some(
-        (b) => b.y < p.y + 1.75 && b.y + b.h > p.y + 0.26 && inside(p, b, 0.42)
+        (b) => b.y < p.y + (p.eye ?? 1.6) + 0.15 && b.y + b.h > p.y + 0.26 && inside(p, b, 0.42)
       );
       let x = p.x, zz = p.z;
       p.x += dx;
       if (blocked()) p.x = x;
       p.z += dz;
       if (blocked()) p.z = zz;
+      if (p.stance === "slide" && Math.hypot(p.x - x, p.z - zz) < 0.02) p.stance = "crouch";
       if (p.bot && dist(p, z) > 40 && Math.hypot(p.x - x, p.z - zz) < 0.05) {
         if (!settings.native) p.x += Math.sign(p.z || 1) * 0.01;
         p.avoid = s.clock + 1.1;
@@ -4609,7 +4687,49 @@ function world(quick = false, settings = {}) {
         if (act === "plan") p.plan = (p.plan + 1) % plans.length;
         if (act === "build") build(p);
         interact(p, { ...u, action: act }, dt);
-        if (act === "heal" && p.med) {
+        if (settings.native) {
+          if (act === "gun") p.hand = "gun";
+          if (act === "medical") {
+            if (!p.med && !p.bandage) note(p, "\u041A\u0443\u043F\u0438 \u0431\u0438\u043D\u0442 \u0438\u043B\u0438 \u043C\u0435\u0434\u0441\u0443\u043C\u043A\u0443 \u043D\u0430 \u0431\u0430\u0437\u0435");
+            else p.hand = p.bandage && (p.hand !== "bandage" || !p.med) ? "bandage" : "med";
+          }
+          if (act === "drop" || act === "stack") {
+            const row = remove(p, u.i, act === "stack");
+            if (row) {
+              let at = ahead(p, 1.25);
+              if (rad(at) > radius - 1 || walls.some((b) => inside(at, b, 0.25))) at = { x: p.x, z: p.z };
+              s.loot.push({ ...row, ...at, id: serial++, y: p.y });
+              note(p, "\u041D\u0430 \u0437\u0435\u043C\u043B\u0435 \xB7 " + row.name + " \xD7" + row.n);
+            }
+          }
+          const reachable = (q) => Math.abs(p.y - q.y) < 1.9 && dist(p, q) < 3.6;
+          const ground = s.loot.filter(reachable).sort((a, b) => dist(p, a) - dist(p, b));
+          p.nearItem = ground[0]?.name || "";
+          if (act === "take") {
+            const row = ground.find((b) => collect(p, b));
+            if (row) {
+              s.loot = s.loot.filter((b) => b !== row);
+              note(p, "\u041F\u043E\u0434\u043E\u0431\u0440\u0430\u043D\u043E \xB7 " + row.name);
+            } else note(p, ground.length ? "\u0420\u044E\u043A\u0437\u0430\u043A \u0437\u0430\u043F\u043E\u043B\u043D\u0435\u043D" : "\u0420\u044F\u0434\u043E\u043C \u043D\u0435\u0442 \u043F\u0440\u0435\u0434\u043C\u0435\u0442\u043E\u0432");
+          }
+          const ally = s.ps.filter((q) => q !== p && q.t === p.t && q.state === "land" && q.hp < 100 && reachable(q) && (q.x - p.x) * f.x + (q.z - p.z) * f.z >= 0.52 * dist(p, q)).sort((a, b) => dist(p, a) - dist(p, b))[0];
+          p.allyHP = ally ? Math.ceil(ally.hp) : -1;
+          if (act === "heal" || act === "self") {
+            const q = act === "self" ? p : ally;
+            if (!["med", "bandage"].includes(p.hand) || !p[p.hand]) note(p, "\u0412\u043E\u0437\u044C\u043C\u0438 \u043A\u0443\u043F\u043B\u0435\u043D\u043D\u044B\u0439 \u0431\u0438\u043D\u0442 \u0438\u043B\u0438 \u043C\u0435\u0434\u0441\u0443\u043C\u043A\u0443 [5]");
+            else if (!q) note(p, "\u041F\u043E\u0434\u043E\u0439\u0434\u0438 \u043A \u0440\u0430\u043D\u0435\u043D\u043E\u043C\u0443 \u0441\u043E\u044E\u0437\u043D\u0438\u043A\u0443 \u0438 \u043F\u043E\u0441\u043C\u043E\u0442\u0440\u0438 \u043D\u0430 \u043D\u0435\u0433\u043E");
+            else if (q.hp >= 100) note(p, "\u0417\u0434\u043E\u0440\u043E\u0432\u044C\u0435 \u043F\u043E\u043B\u043D\u043E\u0435");
+            else {
+              let n = Math.min(100 - q.hp, (p.hand === "med" ? 65 : 25) + p.skills[1] * 5);
+              q.hp += n;
+              if (q !== p) earn(p, 85, 1);
+              note(p, (q === p ? "\u0421\u0430\u043C\u043E\u043B\u0435\u0447\u0435\u043D\u0438\u0435" : "\u0421\u043E\u044E\u0437\u043D\u0438\u043A") + " +" + Math.ceil(n) + " HP");
+              if (!--p[p.hand]) p.hand = "gun";
+            }
+          }
+          p.items = contents(p);
+        }
+        if (!settings.native && act === "heal" && p.med) {
           let q = s.ps.find(
             (q2) => q2 !== p && q2.state === "land" && q2.t === p.t && dist(p, q2) < 5 && q2.hp < 100
           ) || p;
@@ -4633,7 +4753,7 @@ function world(quick = false, settings = {}) {
       if (native) {
         p.slots = used(p);
         if (act === "type") p.roundType = (p.roundType + 1) % 3;
-        if (act === "reload" && !p.reload) p.reload = 1.6;
+        if (act === "reload" && p.hand === "gun" && !p.reload) p.reload = 1.6;
         if (p.reload && (p.reload -= dt) <= 0) {
           if (!reload(p, p.roundType)) note(p, "\u041D\u0435\u0442 \u043F\u043E\u0434\u0445\u043E\u0434\u044F\u0449\u0435\u0433\u043E \u043C\u0430\u0433\u0430\u0437\u0438\u043D\u0430 \u0438\u043B\u0438 \u043F\u0430\u0442\u0440\u043E\u043D\u043E\u0432");
           p.reload = 0;
@@ -4648,7 +4768,7 @@ function world(quick = false, settings = {}) {
           p.reload = 0;
         }
       }
-      if (u.fire && p.cd <= 0 && !p.reload && (p.clip || p.hammer)) {
+      if (u.fire && (!native || p.hand === "gun") && p.cd <= 0 && !p.reload && (p.clip || p.hammer)) {
         let b = !p.bot && s.bs.find(
           (b2) => b2.t === p.t && b2.kind >= 0 && b2.stage < 3 && dist(b2, p) < 7 && dist(
             p,
@@ -4690,8 +4810,9 @@ function world(quick = false, settings = {}) {
               z: q.z,
               y: q.y,
               w: 0.96,
-              h: 1.9,
-              d: 0.96
+              h: (q.eye ?? 1.6) + 0.3,
+              d: q.stance === "prone" ? 1.8 : 0.96,
+              a: q.stance === "prone" ? q.a : 0
             });
             if (d < best) {
               best = d;
@@ -4707,7 +4828,7 @@ function world(quick = false, settings = {}) {
           s.fx.push({
             x: p.x,
             z: p.z,
-            y: p.y + 1.45,
+            y: p.y + (p.eye ?? 1.6) - 0.15,
             a: p.a,
             v: p.v,
             life: 0.09,

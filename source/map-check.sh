@@ -6,3 +6,4 @@ node_modules/.bin/esbuild bots.js --bundle --platform=node --outfile=../native/b
 node test.js
 node native-test.js
 node maps-test.js
+node field-test.js
